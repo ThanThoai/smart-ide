@@ -1,0 +1,59 @@
+{
+  "name": "smart-ide",
+  "displayName": "Smart IDE",
+  "description": "Agent CLI (Claude Code, Codex) trong terminal, mỗi session một worktree; nguồn tri thức, skill, playbook của dự án.",
+  "version": "0.1.0",
+  "publisher": "smart-ide",
+  "license": "Apache-2.0",
+  "private": true,
+  "engines": { "vscode": "^1.95.0" },
+  "main": "./dist/extension.js",
+  "activationEvents": ["workspaceContains:.smart"],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "smart-work", "title": "Làm việc", "icon": "media/work.svg" },
+        { "id": "smart-sources", "title": "Nguồn tri thức", "icon": "media/sources.svg" }
+      ]
+    },
+    "views": {
+      "smart-work": [{ "id": "smart.work", "name": "Session" }],
+      "smart-sources": [{ "id": "smart.sources", "name": "Nguồn" }]
+    },
+    "viewsWelcome": [
+      { "view": "smart.work", "contents": "Chưa có session.\n[Session mới](command:smart.newSession)" }
+    ],
+    "commands": [
+      { "command": "smart.newSession", "title": "Session mới…", "category": "Smart", "icon": "$(add)" },
+      { "command": "smart.openTerminal", "title": "Mở terminal", "category": "Smart", "icon": "$(terminal)" },
+      { "command": "smart.review", "title": "Review diff", "category": "Smart", "icon": "$(diff)" },
+      { "command": "smart.requestChanges", "title": "Yêu cầu sửa…", "category": "Smart", "icon": "$(comment-discussion)" },
+      { "command": "smart.done", "title": "Kết thúc…", "category": "Smart", "icon": "$(check)" },
+      { "command": "smart.search", "title": "Tìm trong nguồn tri thức…", "category": "Smart", "icon": "$(search)" },
+      { "command": "smart.refresh", "title": "Làm mới", "category": "Smart", "icon": "$(refresh)" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "smart.newSession", "when": "view == smart.work", "group": "navigation@1" },
+        { "command": "smart.refresh", "when": "view == smart.work || view == smart.sources", "group": "navigation@9" },
+        { "command": "smart.search", "when": "view == smart.sources", "group": "navigation@1" }
+      ],
+      "view/item/context": [
+        { "command": "smart.openTerminal", "when": "view == smart.work && viewItem =~ /terminal/", "group": "inline@1" },
+        { "command": "smart.review", "when": "view == smart.work && viewItem =~ /worktree/", "group": "inline@2" },
+        { "command": "smart.done", "when": "view == smart.work && viewItem =~ /session/", "group": "inline@3" },
+        { "command": "smart.requestChanges", "when": "view == smart.work && viewItem =~ /worktree/", "group": "1_review" }
+      ]
+    },
+    "configuration": {
+      "title": "Smart IDE",
+      "properties": {
+        "smartIde.cliPath": { "type": "string", "default": "", "description": "Đường dẫn tới bin.js của @smart-ide/server. Bỏ trống: dùng bản trong monorepo cạnh extension." },
+        "smartIde.nodePath": { "type": "string", "default": "", "description": "Node.js dùng để chạy CLI smart (≥ 22.13). Bỏ trống: bản đóng gói kèm Smart IDE, nếu không có thì node trên PATH." },
+        "smartIde.terminalLocation": { "type": "string", "enum": ["editor", "panel"], "default": "editor", "description": "G1 Terminal trung tâm (editor) hoặc panel dưới." }
+      }
+    }
+  },
+  "scripts": { "build": "tsc -p ." },
+  "devDependencies": { "@types/vscode": "1.95.0" }
+}
