@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { checkVulnerabilities, ProposalStore, readNpmPackages, SessionStore, type PackageRef, type SearchOptions, type SmartWorkspace } from "@smart-ide/core";
+import { breakingChanges, checkVulnerabilities, DEFAULT_DOC_TYPES, docTypeOf, ProposalStore, readNpmPackages, SessionStore, specKind, type PackageRef, type SearchOptions, type SmartWorkspace } from "@smart-ide/core";
 
 export interface McpOptions {
   /** Apply this agent's tag and source filters (§4.2, §4.6). Per-session tokens come in M3 (§9). */
@@ -168,7 +168,28 @@ export function createMcpServer(ws: SmartWorkspace, opts: McpOptions = {}): McpS
     },
     guard((a: { path: string; anchor: { line_start: number; line_end?: number; quote?: string }; old: string; new: string; rationale?: string }) => {
       const p = proposals.proposeDocEdit({ ...a, session: opts.sessionId, agent: opts.agentId });
-      return { proposal: p.id, state: p.state, note: "Đã gửi đề xuất; người dùng sẽ duyệt." };
+      // IDP specs: tell the agent right away when its edit breaks existing callers (§4.7).
+      const pv = proposals.preview(p.id);
+      const breaking = specKind(pv.path, pv.after) ? breakingChanges(pv.path, pv.before, pv.after).map((w) => w.message) : [];
+      return { proposal: p.id, state: p.state, note: "Đã gửi đề xuất; người dùng sẽ duyệt.", ...(breaking.length ? { breaking_changes: breaking } : {}) };
+    }),
+  );
+
+  server.registerTool(
+    "propose_doc_create",
+    {
+      description:
+        "Đề xuất tạo một tài liệu thiết kế MỚI (§4.7), ví dụ sơ đồ Archify `docs/diagrams/<tên>.archify.json` (JSON IR: schema_version, diagram_type sequence|workflow, meta.title, participants+messages hoặc lanes+nodes+edges; xem skill archify-diagram). Không ghi file: người dùng xem rồi chấp nhận. File phải khớp design_docs.types và chưa tồn tại.",
+      inputSchema: {
+        path: z.string().min(1).describe("Đường dẫn tương đối từ gốc workspace, vd docs/diagrams/checkout.archify.json"),
+        content: z.string().min(1).describe("Toàn văn tài liệu"),
+        rationale: z.string().optional(),
+      },
+    },
+    guard((a: { path: string; content: string; rationale?: string }) => {
+      const types = { ...DEFAULT_DOC_TYPES, ...ws.registry.config.design_docs?.types };
+      const p = proposals.proposeDocCreate({ ...a, session: opts.sessionId, agent: opts.agentId, allowed: (rel) => docTypeOf(rel, types) !== undefined });
+      return { proposal: p.id, state: p.state, note: "Đã gửi đề xuất tạo tài liệu; người dùng sẽ duyệt." };
     }),
   );
 
