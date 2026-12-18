@@ -54,12 +54,22 @@ Playbook (§8):
   playbook run <id> --input khóa=giá-trị …   Chạy đến checkpoint, xong, hoặc lỗi
   playbook runs | show <run>                 Danh sách / chi tiết lần chạy
   playbook approve <run> [--set k=v] [--note …] · reject <run> · resume <run>
+  playbook model [<id>] · playbook validate|save --data '<json>'   (trình dựng quy trình)
 
 Tài liệu (§4.7) và đề xuất (§6.4):
   docs [--json]                              Tài liệu thiết kế theo design_docs.types
-  doc messages <file.mmd>                    Message của sequence diagram, kèm dòng nguồn
+  doc new <loại> <tiêu đề>                   Tạo tài liệu từ template (adr được đánh số)
+  doc messages <file.mmd|file.puml>          Message của sequence diagram, kèm dòng nguồn
+  doc render <file.puml>                     Render PlantUML ra SVG (plantuml cục bộ, hoặc design_docs.plantuml.server)
   doc ask <file> --line N [--line-end M] --agent <id> <câu hỏi>
-  doc threads <file>
+      --rect x,y,w,h [--image <ảnh cắt>] [--quote <phần tử>]   Hỏi về một vùng trên ảnh/UI
+  doc threads <file> · doc thread show|prompt <id>
+  doc thread resolve <id> --to doc|adr [--text …] [--title …]   Chốt thread vào tài liệu hoặc ADR
+  doc check [file] [--base <ref>]            Kiểm tra đặc tả IDP + thay đổi phá vỡ tương thích so với ref
+  report new <template> <tiêu đề>            Tạo báo cáo từ reports/<template> (docs/reports/)
+  templates [--kind docs|reports]            Template: phạm vi workspace > user (~/.smart) > có sẵn
+  template show|new|edit|delete <id> [--scope user|workspace] [--from <id>] [--ext <đuôi>]
+  related                                    Tri thức (applies_to) và tài liệu (related) theo glob code
   proposals [--state open|accepted|rejected] [--kind doc|knowledge]
   proposal show|accept|reject <id>
 
@@ -112,6 +122,17 @@ export async function main(argv: string[]): Promise<number> {
       only: { type: "string" },
       "min-recall": { type: "string" },
       "min-mrr": { type: "string" },
+      rect: { type: "string" },
+      image: { type: "string" },
+      quote: { type: "string" },
+      to: { type: "string" },
+      text: { type: "string" },
+      base: { type: "string" },
+      scope: { type: "string" },
+      ext: { type: "string" },
+      from: { type: "string" },
+      data: { type: "string" },
+      counts: { type: "boolean" },
     },
   });
   let [cmd, ...rest] = positionals;
@@ -176,6 +197,8 @@ export async function main(argv: string[]): Promise<number> {
     const wv = {
       root: resolve(root), noUser: values["no-user"], json: values.json, agent: values.agent, input: values.input, set: values.set, note: values.note,
       line: values.line, lineEnd: values["line-end"], state: values.state, kind: values.kind, due: values.due, only: values.only, cli: values.cli, model: values.model,
+      rect: values.rect, image: values.image, quote: values.quote, to: values.to, text: values.text, title: values.title, base: values.base, scope: values.scope,
+      ext: values.ext, from: values.from, data: values.data, file: values.file, counts: values.counts,
     };
     try {
       return cmd === "eval" ? await agentEvalCommand(wv) : await workflowCommand(cmd, rest, wv);
