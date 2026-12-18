@@ -1,0 +1,28 @@
+# Cấu hình workspace mẫu (docs/design.md §4.1, §4.6, §4.7, §7.5)
+sources:
+  owasp:
+    group: security
+    type: git
+    trust: external
+    repos:
+      - url: https://github.com/OWASP/CheatSheetSeries
+        paths: ["cheatsheets/*.md"]
+    default_tags: [security, owasp]
+    sync: weekly
+    license: CC-BY-SA-4.0
+  vuln-db:
+    group: security
+    type: mcp
+    trust: external
+    server: osv
+    send: [package_name, version, ecosystem]
+
+design_docs:
+  types:
+    system-design: { match: "docs/design/**/*.md" }
+    sequence: { match: "docs/diagrams/**/*.mmd" }
+    ui: { match: ["docs/ui/**/*.html", "docs/ui/**/*.png"] }
+  threads: { commit: false }
+
+session:
+  on_done: ask        # ask (mặc định: PR nếu có remote, không thì merge cục bộ) | pr | merge

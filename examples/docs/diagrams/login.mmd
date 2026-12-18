@@ -1,0 +1,12 @@
+%% Luồng đăng nhập và cấp phiên (xem docs/design/auth.md)
+sequenceDiagram
+    participant U as Người dùng
+    participant A as API
+    participant R as Redis
+    U->>A: POST /auth/login (email, mật khẩu)
+    A->>A: Kiểm tra mật khẩu (argon2)
+    A->>R: SET session:{id} userId EX 3600
+    A-->>U: access token + refresh token
+    U->>A: POST /auth/refresh
+    A->>R: EXPIRE session:{id} 900
+    A-->>U: access token mới

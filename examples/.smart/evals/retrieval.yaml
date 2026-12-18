@@ -1,0 +1,18 @@
+# §11: các cặp truy vấn → tài liệu (hoặc tài liệu#mục) mong đợi
+cases:
+  - query: "refresh token sống bao lâu"
+    expected: ["architecture/auth#refresh-token"]
+  - query: "xac thuc dang nhap"
+    expected: ["architecture/auth#luong-dang-nhap"]
+  - query: "tiền tố key redis"
+    expected: ["conventions/redis#key"]
+  - query: "TTL phiên đăng nhập"
+    expected: ["conventions/redis#ttl", "architecture/auth#refresh-token"]
+  - query: "định dạng lỗi trả về của API"
+    expected: ["conventions/api-errors#dinh-dang-loi"]
+  - query: "khi nào client được retry"
+    expected: ["conventions/api-errors#retry"]
+  - query: "kiểm tra quyền ở đâu"
+    expected: ["architecture/auth#phan-quyen"]
+  - query: "tạo migration thêm index"
+    expected: ["db-migration"]
