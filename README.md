@@ -1,20 +1,20 @@
 # Smart IDE
 
-Editor xoay quanh agent (Claude Code, Codex CLI, Antigravity CLI), skill, playbook và nguồn tri thức.
-Thiết kế: [docs/design.md](docs/design.md). Giấy phép: Apache-2.0.
+An editor built around agents (Claude Code, Codex CLI, Antigravity CLI), skills, playbooks and knowledge sources.
+Design: [docs/design.md](docs/design.md). License: Apache-2.0.
 
-## Trạng thái: M5 (editor: fork Code-OSS, F1)
+## Status: M5 (editor: Code-OSS fork, F1)
 
-| Gói | Nội dung |
+| Package | Contents |
 |---|---|
-| `packages/schemas` | zod schema + JSON Schema (`json/`) cho agent, skill, playbook, knowledge, `config.yaml` |
-| `packages/core` | registry (`.smart/` theo phạm vi workspace > team > user), index SQLite FTS5, retriever, auto-inject, eval; session (§7.5): git worktree, kho session `.smart/.runs/`, adapter Claude Code và Codex CLI (§7.4), review diff, merge/PR/bỏ |
-| `packages/server` | `smartd` / `smart`: CLI, MCP server (stdio), daemon giữ PTY của session (`node-pty`, unix socket) |
-| `packages/vscode` | Extension (bố cục G1): khu Làm việc (session theo trạng thái), khu Nguồn tri thức, terminal của session (Pseudoterminal nối vào smartd), review diff, "Yêu cầu sửa", "Kết thúc…", tìm trong nguồn |
+| `packages/schemas` | zod schemas + JSON Schema (`json/`) for agents, skills, playbooks, knowledge and `config.yaml` |
+| `packages/core` | registry (`.smart/` by scope: workspace > team > user), SQLite FTS5 index, retriever, auto-inject, evals; sessions (§7.5): git worktrees, session store in `.smart/.runs/`, Claude Code, Codex CLI, Antigravity CLI and custom CLI adapters (§7.4), diff review, merge/PR/discard; playbook runner, doc and knowledge proposals, design docs, git/path source sync, agent evals, OSV vulnerability checks |
+| `packages/server` | `smartd` / `smart`: CLI, MCP server (stdio), daemon that keeps session PTYs alive (`node-pty`, unix socket) |
+| `packages/vscode` | Legacy extension (layout G1): Work area (sessions by state), Knowledge Sources area, session terminals (Pseudoterminal attached to smartd), diff review, "Request changes", "Finish…", search in sources |
 
-Chưa có: embedding và nhánh vector (§15.2), đồng bộ bộ nguồn git, tool ghi hoặc đề xuất (`propose_*`, `run_playbook`, `delegate`, `approve`, `check_vulnerabilities`), playbook engine và khu Tài liệu (M4), adapter Antigravity CLI và CLI tùy chỉnh (M4), bình luận theo từng dòng trong review (hiện gửi bình luận dạng danh sách).
+Not done yet: embeddings and the vector branch (§15.2), `run_playbook` / `delegate` / `approve` MCP tools, per-line review comments (comments are currently sent as a list), thread "Resolve" button, region selection on images/UI, IDP spec validation, doc templates and PlantUML. See docs/design.md §14 for the roadmap.
 
-## Chạy
+## Running
 
 ```sh
 corepack pnpm install
@@ -26,77 +26,78 @@ node packages/server/dist/bin.js search   --root examples "dang nhap"
 node packages/server/dist/bin.js eval     --root examples
 ```
 
-Xem `smart --help`. Nên đặt alias: `alias smart="node $PWD/packages/server/dist/bin.js"`.
+See `smart --help`. A handy alias: `alias smart="node $PWD/packages/server/dist/bin.js"`.
 
-## Session (M3)
+The example workspace in `examples/` is sample data written in Vietnamese; the retrieval evals and tests depend on it.
 
-Repo cần là git repo có ít nhất một commit (mỗi session sửa file chạy trên worktree riêng
-`~/.smart/worktrees/<repo>/<session>` và nhánh `smart/<session>`). Nên thêm `.smart/.runs/` và `.smart/.index/` vào `.gitignore`.
+## Sessions (M3)
+
+The repo must be a git repo with at least one commit (each session that edits files runs in its own worktree
+`~/.smart/worktrees/<repo>/<session>` on branch `smart/<session>`). Add `.smart/.runs/` and `.smart/.index/` to `.gitignore`.
 
 ```sh
-smart new --agent reviewer "Review module auth"     # tạo worktree, mở Claude Code trong terminal; Ctrl-\ để tách
-smart new --agent coder --cli codex "Thêm phân trang"
-smart new --agent analyst --headless "Tóm tắt kiến trúc auth"   # không tương tác, in sự kiện
-smart ls                                             # Chờ bạn / Đang chạy / Cần review / Rảnh
-smart attach <session>                               # gắn lại; nếu CLI đã thoát thì resume
-smart review <session> [--stat]                      # diff so với nhánh gốc
-smart review <session> --send "Thiếu test" --send "Đổi tên biến"   # gửi lại cho agent
-smart done <session> [--merge|--pr|--discard]        # mặc định: PR nếu có remote, không thì merge
+smart new --agent reviewer "Review the auth module"   # create a worktree, open Claude Code in a terminal; Ctrl-\ to detach
+smart new --agent coder --cli codex "Add pagination"
+smart new --agent analyst --headless "Summarize the auth architecture"   # non-interactive, prints events
+smart ls                                             # Waiting for you / Running / Needs review / Idle
+smart attach <session>                               # reattach; resumes if the CLI has exited
+smart review <session> [--stat]                      # diff against the base branch
+smart review <session> --send "Missing tests" --send "Rename the variable"   # send back to the agent
+smart done <session> [--merge|--pr|--discard]        # default: PR if there is a remote, otherwise merge
 ```
 
-`<session>` nhận tiền tố duy nhất của id. Terminal của session nằm trong `smartd` (tự khởi động lần đầu, `smart daemon status|stop`), nên đóng terminal không dừng agent.
+`<session>` accepts any unique prefix of the id. Session terminals live in `smartd` (started automatically the first time; `smart daemon status|stop`), so closing a terminal does not stop the agent.
 
-Mỗi session Claude Code được chạy với: `--session-id` (để resume), `--mcp-config` trỏ tới `smart mcp --agent <id>`, `--settings` chứa hook `UserPromptSubmit → smart context` (auto-inject) và `Stop`/`Notification → smart notify` (trạng thái), `--append-system-prompt` (body của agent), `--allowedTools mcp__smart`. Codex nhận các thứ tương đương qua `-c` (`mcp_servers.smart`, `developer_instructions`, `notify`); auto-inject được ghép vào prompt đầu vì Codex không có hook trước mỗi lượt.
+Each Claude Code session runs with: `--session-id` (for resume), `--mcp-config` pointing to `smart mcp --agent <id>`, `--settings` containing the hooks `UserPromptSubmit → smart context` (auto-inject) and `Stop`/`Notification → smart notify` (state), `--append-system-prompt` (the agent body) and `--allowedTools mcp__smart`. Codex gets the equivalents through `-c` (`mcp_servers.smart`, `developer_instructions`, `notify`); auto-inject is prepended to the first prompt because Codex has no per-turn hook.
 
-**Lần đầu mở Claude Code trong một worktree**, Claude Code hỏi có tin cậy thư mục không (mặc định là "No, exit"). Chọn "Yes" trong terminal. Smart IDE không tự trả lời hộp thoại này.
+**The first time Claude Code opens in a worktree**, it asks whether you trust the folder (the default is "No, exit"). Choose "Yes" in the terminal. Smart IDE never answers this dialog for you.
 
-Ghi đè đường dẫn CLI: `SMART_CLI_CLAUDE_CODE=/path/to/claude`, `SMART_CLI_CODEX=…`. Thư mục dữ liệu: `SMART_HOME` (mặc định `~/.smart`).
+Override CLI paths with `SMART_CLI_CLAUDE_CODE=/path/to/claude`, `SMART_CLI_CODEX=…`. Data directory: `SMART_HOME` (default `~/.smart`).
 
-## Playbook, tài liệu, đề xuất, nguồn, eval (M4–M5)
+## Playbooks, docs, proposals, sources, evals (M4–M5)
 
 ```sh
-smart playbook run feature-delivery --input ticket="Thêm phân trang"   # chạy đến checkpoint
-smart playbook approve <run> [--set khóa=giá-trị] · reject <run> · resume <run>
-smart docs                                   # tài liệu thiết kế theo design_docs.types
-smart doc messages docs/diagrams/login.mmd   # message của sequence diagram, kèm dòng
-smart doc ask docs/diagrams/login.mmd --line 8 --agent architect "TTL này có đúng quy ước không?"
+smart playbook run feature-delivery --input ticket="Add pagination"   # run until a checkpoint
+smart playbook approve <run> [--set key=value] · reject <run> · resume <run>
+smart docs                                   # design docs grouped by design_docs.types
+smart doc messages docs/diagrams/login.mmd   # sequence diagram messages with their lines
+smart doc ask docs/diagrams/login.mmd --line 8 --agent architect "Does this TTL follow our conventions?"
 smart proposals · smart proposal show|accept|reject <id>
-smart sources · smart sources sync [tên]     # bộ nguồn git/path
+smart sources · smart sources sync [name]    # git/path source collections
 smart eval agents --model haiku              # .smart/evals/agents/*.yaml
-smart eval --min-recall 0.9 --min-mrr 0.8    # cổng CI cho truy xuất
+smart eval --min-recall 0.9 --min-mrr 0.8    # CI gate for retrieval
 ```
 
-Agent không bao giờ ghi thẳng tài liệu hay tri thức: chúng gọi `propose_doc_edit`, `propose_knowledge_edit`, `write_knowledge` (MCP), bạn duyệt trong khu Tài liệu / Nguồn tri thức hoặc bằng `smart proposal`. CI: `.github/workflows/ci.yml`.
+Agents never write docs or knowledge directly: they call `propose_doc_edit`, `propose_knowledge_edit` or `write_knowledge` (MCP), and you review the proposal in the Docs / Knowledge Sources areas or with `smart proposal`. CI: `.github/workflows/ci.yml`.
 
-## Editor (fork Code-OSS)
+## Editor (Code-OSS fork)
 
-Editor nằm ở repo riêng `smart-ide-editor` (docs/design.md §2, §14.1). Build: `scripts/smart/bundle-smartd.sh` (đóng gói smartd từ repo này), `pnpm run compile-client`, chạy `./scripts/code.sh <repo có .smart/>`; đóng gói macOS: `scripts/smart/build-mac.sh`.
+The editor lives in a separate repo, `smart-ide-editor` (docs/design.md §2, §14.1). Build: `scripts/smart/bundle-smartd.sh` (bundles smartd from this repo), `pnpm run compile-client`, then run `./scripts/code.sh <repo with .smart/>`; macOS packaging: `scripts/smart/build-mac.sh`.
 
-## Extension (cũ, M3)
+## Extension (legacy, M3)
 
-Đã được thay bằng UI gốc trong fork (F1). Vẫn chạy được trong VS Code để thử:
-
+Replaced by the native UI in the fork (F1). It still runs in VS Code for experiments:
 
 ```sh
 corepack pnpm build
-code --extensionDevelopmentPath=$PWD/packages/vscode /đường/dẫn/repo-có-.smart
+code --extensionDevelopmentPath=$PWD/packages/vscode /path/to/repo-with-.smart
 ```
 
-Extension tìm CLI ở `packages/server/dist/bin.js` cạnh nó; đặt `smartIde.cliPath` nếu cài ở chỗ khác. `smartIde.terminalLocation`: `editor` (G1, mặc định) hoặc `panel`.
+The extension looks for the CLI at `packages/server/dist/bin.js` next to it; set `smartIde.cliPath` if it is installed elsewhere. `smartIde.terminalLocation`: `editor` (G1, default) or `panel`.
 
-## Dùng với Claude Code
+## Using with Claude Code
 
-Thêm MCP server cho một repo có `.smart/` (đường dẫn tuyệt đối tới bản build):
+Add the MCP server for a repo that has `.smart/` (absolute path to the build):
 
 ```sh
-claude mcp add smart -- node /đường/dẫn/smart_ide/packages/server/dist/bin.js mcp --root /đường/dẫn/repo
+claude mcp add smart -- node /path/to/smart_ide/packages/server/dist/bin.js mcp --root /path/to/repo
 ```
 
-Auto-inject mỗi lượt (§6.2) qua hook `UserPromptSubmit` trong `.claude/settings.json` của repo:
+Per-turn auto-inject (§6.2) through a `UserPromptSubmit` hook in the repo's `.claude/settings.json`:
 
 ```json
 { "hooks": { "UserPromptSubmit": [ { "hooks": [ { "type": "command",
-  "command": "node /đường/dẫn/smart_ide/packages/server/dist/bin.js context" } ] } ] } }
+  "command": "node /path/to/smart_ide/packages/server/dist/bin.js context" } ] } ] } }
 ```
 
-`smart context` đọc JSON của hook từ stdin, tìm `.smart/` từ `cwd` và in khối `<knowledge …>`; ngoài workspace Smart thì không in gì.
+`smart context` reads the hook JSON from stdin, finds `.smart/` from `cwd` and prints a `<knowledge …>` block; outside a Smart workspace it prints nothing.
