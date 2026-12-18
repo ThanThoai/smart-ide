@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.tsbuildinfo
+**/.smart/.index/
+**/.smart/.runs/
+**/.smart/threads/
+**/.smart/tmp/
+**/.smart/.sources/
+**/.smart/proposals/
+
+# Local screenshots
+/*.png
