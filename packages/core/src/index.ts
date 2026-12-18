@@ -25,3 +25,4 @@ export * from "./vulns.js";
 export * from "./idp.js";
 export * from "./templates.js";
 export * from "./answers.js";
+export * from "./usage.js";

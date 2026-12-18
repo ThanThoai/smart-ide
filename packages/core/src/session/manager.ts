@@ -2,6 +2,7 @@
  * §7.5 session lifecycle: create (worktree + adapter files), headless runs,
  * state updates from CLI hooks, review diff, and finishing (merge / PR / discard).
  */
+import { citationsIn, logUsage } from "../usage.js";
 import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { AgentFrontmatter } from "@smart-ide/schemas";
@@ -110,6 +111,7 @@ export class SessionManager {
   private firstPrompt(s: SessionRecord, prompt: string | undefined): string | undefined {
     if (!prompt || !this.adapter(s.cli).injectFirstPrompt || !this.opts.injector) return prompt;
     const block = this.opts.injector(prompt, s.agent);
+    if (block) logUsage(this.root, { kind: "kb_inject", ids: citationsIn(block), session: s.id, agent: s.agent, via: "prompt" });
     return block ? `${block}\n\n${prompt}` : prompt;
   }
 

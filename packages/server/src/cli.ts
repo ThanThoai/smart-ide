@@ -10,6 +10,8 @@ import {
   SmartWorkspace,
   type Diagnostic,
   type ResourceType,
+  citationsIn,
+  logUsage,
 } from "@smart-ide/core";
 import { createMcpServer } from "./mcp.js";
 import { sessionCommand } from "./sessions.js";
@@ -69,6 +71,7 @@ Tài liệu (§4.7) và đề xuất (§6.4):
   doc check [file] [--base <ref>]            Kiểm tra đặc tả IDP + thay đổi phá vỡ tương thích so với ref
   report new <template> <tiêu đề>            Tạo báo cáo từ reports/<template> (docs/reports/)
   templates [--kind docs|reports|answers]    Template: phạm vi workspace > user (~/.smart) > có sẵn
+  stats [--days 30] [--agent a] [--cli c] [--playbook p] [--json]   Mức dùng skill và tri thức (dashboard)
   template check answers/<mẫu> --file <f>    Kiểm tra một câu trả lời có đúng mẫu (tiêu đề bắt buộc, độ dài)
   template show|new|edit|delete <id> [--scope user|workspace] [--from <id>] [--ext <đuôi>]
   related                                    Tri thức (applies_to) và tài liệu (related) theo glob code
@@ -136,6 +139,8 @@ export async function main(argv: string[]): Promise<number> {
       data: { type: "string" },
       counts: { type: "boolean" },
       format: { type: "string" },
+      days: { type: "string" },
+      playbook: { type: "string" },
     },
   });
   let [cmd, ...rest] = positionals;
@@ -201,7 +206,7 @@ export async function main(argv: string[]): Promise<number> {
       root: resolve(root), noUser: values["no-user"], json: values.json, agent: values.agent, input: values.input, set: values.set, note: values.note,
       line: values.line, lineEnd: values["line-end"], state: values.state, kind: values.kind, due: values.due, only: values.only, cli: values.cli, model: values.model,
       rect: values.rect, image: values.image, quote: values.quote, to: values.to, text: values.text, title: values.title, base: values.base, scope: values.scope,
-      ext: values.ext, from: values.from, data: values.data, file: values.file, counts: values.counts, format: values.format,
+      ext: values.ext, from: values.from, data: values.data, file: values.file, counts: values.counts, format: values.format, days: values.days, playbook: values.playbook,
     };
     try {
       return cmd === "eval" ? await agentEvalCommand(wv) : await workflowCommand(cmd, rest, wv);
@@ -268,6 +273,7 @@ export async function main(argv: string[]): Promise<number> {
       }
       case "context": {
         const block = ws.autoInject(stdinText ?? "", { agentId: values.agent, activeFiles: values.file });
+        if (block && values.session) logUsage(resolve(root), { kind: "kb_inject", ids: citationsIn(block), session: values.session, agent: values.agent, via: "hook" });
         if (block) process.stdout.write(block + "\n");
         return 0;
       }

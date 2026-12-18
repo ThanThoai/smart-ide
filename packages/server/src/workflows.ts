@@ -11,6 +11,7 @@ import {
   answerFormatFor,
   loadAnswerFormat,
   runFormatted,
+  usageStats,
   checkAnswer,
   breakingChanges,
   checkSpec,
@@ -51,7 +52,7 @@ import {
 import type { PlaybookFrontmatter } from "@smart-ide/schemas";
 import { SMART_CMD } from "./sessions.js";
 
-export const WORKFLOW_COMMANDS = new Set(["playbook", "docs", "doc", "proposals", "proposal", "sources", "report", "templates", "template", "related"]);
+export const WORKFLOW_COMMANDS = new Set(["playbook", "docs", "doc", "proposals", "proposal", "sources", "report", "templates", "template", "related", "stats"]);
 
 export interface WorkflowValues {
   root: string;
@@ -73,6 +74,8 @@ export interface WorkflowValues {
   image?: string;
   quote?: string;
   format?: string;
+  days?: string;
+  playbook?: string;
   to?: string;
   text?: string;
   title?: string;
@@ -153,6 +156,30 @@ export async function workflowCommand(cmd: string, rest: string[], v: WorkflowVa
     switch (cmd) {
       case "playbook":
         return await playbookCommand(ctx, rest, v);
+      case "stats": {
+        const days = v.days !== undefined ? Number(v.days) : 30;
+        if (!Number.isFinite(days) || days < 0) throw new Error("--days phải là số ngày ≥ 0 (0 = toàn bộ).");
+        const st = usageStats(v.root, ctx.registry, { days, agent: v.agent, cli: v.cli, playbook: v.playbook });
+        if (v.json) {
+          console.log(JSON.stringify(st, null, 2));
+          return 0;
+        }
+        const pct = (r: { n: number; of: number; rate: number }) => `${Math.round(r.rate * 100)}% (${r.n}/${r.of})`;
+        const o = st.overview;
+        console.log(`${days ? `${days} ngày gần nhất` : "Toàn bộ"} · ${o.sessions} session · $${o.costUsd.toFixed(4)}`);
+        console.log(`  Session dùng skill:     ${pct(o.skill)}`);
+        console.log(`  Session dùng tri thức:  ${pct(o.knowledge)}`);
+        console.log(`  Tỉ lệ trích dẫn [kb:]:  ${pct(o.citation)}`);
+        console.log(`  Trả lời đúng mẫu:       ${pct(o.format)}`);
+        console.log(`  Skill đã dùng:          ${pct(o.skillsUsed)}`);
+        console.log(`  Tri thức đã dùng:       ${pct(o.knowledgeUsed)}`);
+        if (!o.usageLog) console.log("  (chưa có .smart/.runs/usage.jsonl: kết quả tìm và auto-inject chưa được tính)");
+        console.log("\nSkill");
+        for (const x of st.skills) console.log(`  ${x.id.padEnd(28)} ${String(x.sessions).padStart(4)} session  ${String(x.loads).padStart(4)} lần nạp${x.known ? "" : "  (đã xóa)"}`);
+        console.log("\nTri thức");
+        for (const x of st.knowledge) console.log(`  ${x.id.padEnd(28)} ${String(x.sessions).padStart(4)} session  tìm ${x.retrieved} · chèn ${x.injected} · đọc ${x.read} · trích ${x.cited}${x.known ? "" : "  (đã xóa)"}`);
+        return 0;
+      }
       case "docs": {
         const counts = new ThreadStore(v.root).counts();
         const docs = listDesignDocs(v.root, docTypes(ctx)).map((d) => ({ ...d, threads: counts[d.rel] }));

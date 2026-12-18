@@ -357,6 +357,12 @@ export class ThreadStore {
     return this.read(this.file(rel));
   }
 
+  /** Every thread of the workspace. */
+  all(): ThreadEntry[] {
+    if (!existsSync(this.dir)) return [];
+    return readdirSync(this.dir).filter((x) => x.endsWith(".jsonl")).flatMap((f) => this.read(join(this.dir, f)));
+  }
+
   /** Thread counts per document path (for the Docs tree). */
   counts(): Record<string, { open: number; resolved: number }> {
     const out: Record<string, { open: number; resolved: number }> = {};
