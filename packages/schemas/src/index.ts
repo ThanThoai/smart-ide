@@ -83,6 +83,8 @@ export const PlaybookStepConfig = z.strictObject({
   checkpoint: z.literal("approve").optional(),
   outputs: z.array(z.string()).optional(),
   skills: z.array(z.string()).optional(),
+  /** Answer format (`answers/<name>` template) the step's answer must follow. */
+  format: z.string().regex(/^(answers\/)?[\w.-]+$/).optional(),
   when: z.string().optional(),
   retry: z.strictObject({ max: z.number().int().min(0) }).optional(),
   runtime: Runtime.partial().optional(),

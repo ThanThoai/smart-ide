@@ -4,6 +4,7 @@
  * threads in `.smart/threads/` with "Chốt" (fold the conclusion into the doc or an ADR),
  * templates for new docs, PlantUML rendering, and the related-docs index used by CodeLens.
  */
+import { answerInstructions, firstSection, type AnswerCheck, type AnswerFormat } from "./answers.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -253,7 +254,7 @@ function langOf(rel: string): string {
 
 const pct = (n: number) => `${Math.round(n * 1000) / 10}%`;
 
-export function askPrompt(rel: string, source: string, anchor: DocAnchor, question: string): string {
+export function askPrompt(rel: string, source: string, anchor: DocAnchor, question: string, format?: AnswerFormat): string {
   const lang = langOf(rel);
   const parts: string[] = [];
   if (anchor.rect) {
@@ -272,7 +273,7 @@ export function askPrompt(rel: string, source: string, anchor: DocAnchor, questi
   }
   parts.push(`Câu hỏi: ${question}`);
   parts.push([
-    "Trả lời ngắn gọn, dẫn nguồn [kb:…] nếu dùng tri thức của dự án.",
+    "Trả lời ngắn gọn, đi thẳng vào câu hỏi, dẫn nguồn [kb:…] nếu dùng tri thức của dự án.",
     isBinaryDoc(rel)
       ? "Không sửa file ảnh. Nếu cần đổi thiết kế, mô tả thay đổi trong câu trả lời."
       : [
@@ -281,6 +282,7 @@ export function askPrompt(rel: string, source: string, anchor: DocAnchor, questi
         "old = đoạn văn bản nguyên văn cần thay (lấy đúng từ file), new = đoạn thay thế, rationale = lý do. Người dùng sẽ duyệt.",
       ].join("\n"),
   ].join("\n"));
+  if (format) parts.push(answerInstructions(format));
   return parts.join("\n\n");
 }
 
@@ -297,6 +299,8 @@ export interface ThreadEntry {
   answer: string;
   session: string;
   proposals: string[];
+  /** Answer format the agent was asked to follow, and whether it did. */
+  format?: AnswerCheck;
   /** Set once the user pressed "Chốt". */
   resolved?: ThreadResolution;
 }
@@ -391,8 +395,13 @@ export function shortTitle(q: string, max = 70): string {
 }
 
 /** Default conclusion text for "Chốt": the first paragraph of the answer, without citations noise. */
+/** Sections that hold the answer itself / its follow-ups, in the built-in answer formats. */
+const ANSWER_HEADINGS = ["Trả lời", "Kết luận", "Nhận xét"];
+const FOLLOWUP_HEADINGS = ["Đề xuất", "Tương thích", "Vấn đề", "Việc tiếp theo"];
+
 export function conclusionOf(t: ThreadEntry): string {
-  const para = t.answer.trim().split(/\n\s*\n/)[0] ?? "";
+  const sec = firstSection(t.answer, ANSWER_HEADINGS);
+  const para = sec ?? t.answer.trim().split(/\n\s*\n/)[0] ?? "";
   return para.replace(/\s+/g, " ").trim().slice(0, 600);
 }
 
@@ -425,7 +434,7 @@ export function resolveThread(root: string, id: string, opts: { to: "doc" | "adr
       vars: {
         context: `Câu hỏi về \`${t.path}\`${t.anchor.rect ? "" : ` (dòng ${t.anchor.line_start})`}: ${t.question}`,
         decision: text,
-        consequences: "",
+        consequences: (!opts.text && firstSection(t.answer, FOLLOWUP_HEADINGS)) || "",
         status: "accepted",
       },
     });

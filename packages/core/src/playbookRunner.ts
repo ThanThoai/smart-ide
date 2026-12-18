@@ -17,6 +17,7 @@ import type { PlaybookFrontmatter } from "@smart-ide/schemas";
 import type { PlaybookStep } from "./playbook.js";
 import type { SessionEvent } from "./runtime.js";
 import type { SessionManager } from "./session/manager.js";
+import { answerInstructions, loadAnswerFormat, runFormatted, type AnswerCheck, type AnswerFormat } from "./answers.js";
 
 export type StepState = "pending" | "running" | "awaiting_approval" | "done" | "failed" | "skipped";
 export type RunState = "running" | "awaiting_approval" | "done" | "failed";
@@ -29,6 +30,8 @@ export interface StepRun {
   attempts: number;
   sessionIds: string[];
   outputs: Record<string, unknown>;
+  /** Answer format check when the step has `format:`. */
+  format?: AnswerCheck;
   text?: string;
   approved?: boolean;
   note?: string;
@@ -161,11 +164,17 @@ export class PlaybookRunner {
     return { inputs: run.inputs, steps };
   }
 
+  private format(step: PlaybookStep): AnswerFormat | undefined {
+    return step.config.format ? loadAnswerFormat(this.root, step.config.format) : undefined;
+  }
+
   private prompt(run: RunRecord, pb: PlaybookDef, step: PlaybookStep, index: number): string {
     const scope = this.scope(run);
     const parts = [`[Playbook ${pb.frontmatter.id} · bước ${step.id} (${index + 1}/${pb.steps.length}) · lần chạy ${run.id}]`];
     if (pb.context) parts.push(render(pb.context, scope));
     parts.push(render(step.prompt, scope));
+    const fmt = this.format(step);
+    if (fmt) parts.push(answerInstructions(fmt));
     if (step.config.skills?.length) parts.push(`Dùng skill: ${step.config.skills.join(", ")} (tải bằng tool load_skill).`);
     if (step.config.outputs?.length) {
       const keys = step.config.outputs.join(", ");
@@ -258,26 +267,22 @@ export class PlaybookRunner {
     if (isolation === "worktree" && !run.worktreeSession && session.isolation === "worktree") run.worktreeSession = session.id;
     this.save(run);
 
-    let text = "";
-    const done = await this.mgr.runHeadless(session.id, prompt, {
-      onEvent: (e) => {
-        if (e.type === "text_delta") text += e.text.endsWith("\n") ? e.text : e.text + "\n";
-        opts.onEvent?.(def.id, e);
-      },
-    });
+    const r = await runFormatted(this.mgr, session.id, prompt, this.format(def), { onEvent: (e) => opts.onEvent?.(def.id, e) });
+    const done = r.done;
+    const text = r.answer;
     if (done.state === "failed") {
       const err = this.mgr.store.events(session.id).filter((e) => e.type === "error" || (e.type === "raw" && e.stream === "stderr")).map((e) => ("message" in e ? e.message : "data" in e ? e.data : "")).join("\n");
       return { state: "failed", text, error: err.slice(-2000) || "session lỗi" };
     }
     const fromTool = this.mgr.store.outputs(session.id);
-    const fromJson = jsonBlock(text) ?? {};
+    const fromJson = jsonBlock(r.raw) ?? {};
     const outputs: Record<string, unknown> = {};
     for (const k of def.config.outputs ?? []) {
       if (k in fromTool) outputs[k] = fromTool[k];
       else if (k in fromJson) outputs[k] = fromJson[k];
     }
     for (const [k, v] of Object.entries(fromTool)) if (!(k in outputs)) outputs[k] = v;
-    return { state: "done", text: text.trim(), outputs };
+    return { state: "done", text: text.trim(), outputs, ...(r.check ? { format: r.check } : {}) };
   }
 
   /** Approve the step waiting at a checkpoint; `edits` overwrite its outputs (§8 "sửa output"). */

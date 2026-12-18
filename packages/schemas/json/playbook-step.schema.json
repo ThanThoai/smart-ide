@@ -22,6 +22,10 @@
         "type": "string"
       }
     },
+    "format": {
+      "type": "string",
+      "pattern": "^(answers\\/)?[\\w.-]+$"
+    },
     "when": {
       "type": "string"
     },

@@ -4,10 +4,14 @@
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   anchorFor,
   askPrompt,
+  answerFormatFor,
+  loadAnswerFormat,
+  runFormatted,
+  checkAnswer,
   breakingChanges,
   checkSpec,
   conclusionOf,
@@ -68,6 +72,7 @@ export interface WorkflowValues {
   rect?: string;
   image?: string;
   quote?: string;
+  format?: string;
   to?: string;
   text?: string;
   title?: string;
@@ -262,7 +267,7 @@ async function playbookCommand(ctx: ReturnType<typeof context>, rest: string[], 
     case "save": {
       if (!v.data) throw new Error(`Dùng: smart playbook ${sub} --data '<json của PlaybookModel>'`);
       const model = JSON.parse(v.data) as PlaybookModel;
-      const errors = validatePlaybookModel(model, ctx.registry.list("agent").map((a) => a.id));
+      const errors = validatePlaybookModel(model, ctx.registry.list("agent").map((a) => a.id), new TemplateStore(v.root, v.noUser ? null : undefined).list("answers").map((t) => t.name));
       const text = serializePlaybook(model);
       if (sub === "validate" || errors.length) {
         console.log(JSON.stringify({ ok: !errors.length, errors, text }));
@@ -374,19 +379,23 @@ async function docCommand(ctx: ReturnType<typeof context>, rest: string[], v: Wo
       ? { line_start: lineStart, line_end: lineStart, rect: parseRect(v.rect), image: v.image, quote: v.quote }
       : anchorFor(source, lineStart, v.lineEnd ? Number(v.lineEnd) : lineStart);
     if (v.image) insideRoot(v.root, v.image);
-    const prompt = askPrompt(rel, source, anchor, question);
+    const answers = ctx.registry.config.answers as { enabled?: boolean; repair?: boolean } | undefined;
+    const fmtName = v.format ?? (answers?.enabled === false ? "none" : answerFormatFor(rel, anchor, source));
+    const format = fmtName === "none" ? undefined : loadAnswerFormat(v.root, fmtName, v.noUser ? null : undefined);
+    const prompt = askPrompt(rel, source, anchor, question, format);
     // Read-only question: headless, no worktree (§4.7).
     const s = ctx.mgr.create({ agent: v.agent, prompt, title: `Hỏi: ${rel}${v.rect ? " (vùng chọn)" : `:${lineStart}`}`, cli: v.cli, model: v.model, mode: "headless", isolation: "none" });
-    let answer = "";
-    const done = await ctx.mgr.runHeadless(s.id, prompt, {
+    const run = await runFormatted(ctx.mgr, s.id, prompt, format, {
+      repair: answers?.repair,
       onEvent: (e) => {
-        if (e.type === "text_delta") answer += e.text + "\n";
         if (!v.json) eventPrinter(false)("doc", e);
       },
     });
+    const done = run.done;
+    const answer = run.answer;
     const proposals = new ProposalStore(v.root).list({ session: s.id, state: "open" });
-    const thread = new ThreadStore(v.root).append({ at: new Date().toISOString(), path: rel, anchor, agent: v.agent, question, answer: answer.trim(), session: s.id, proposals: proposals.map((p) => p.id) });
-    if (v.json) console.log(JSON.stringify({ session: s.id, thread: thread.id, state: done.state, answer: answer.trim(), proposals, costUsd: done.usage?.costUsd }));
+    const thread = new ThreadStore(v.root).append({ at: new Date().toISOString(), path: rel, anchor, agent: v.agent, question, answer: answer.trim(), session: s.id, proposals: proposals.map((p) => p.id), ...(run.check ? { format: run.check } : {}) });
+    if (v.json) console.log(JSON.stringify({ session: s.id, thread: thread.id, state: done.state, answer: answer.trim(), format: run.check, proposals, costUsd: done.usage?.costUsd }));
     else {
       console.log(answer.trim());
       for (const p of proposals) console.log(`\nĐề xuất ${p.id}: smart proposal show ${p.id}  ·  smart proposal accept ${p.id}`);
@@ -404,10 +413,18 @@ function templateCommand(rest: string[], v: WorkflowValues): number {
   if (scope !== "user" && scope !== "workspace") throw new Error("--scope user|workspace");
   switch (sub) {
     case "list": {
-      const list = store.list(v.kind as "docs" | "reports" | undefined);
+      const list = store.list(v.kind as "docs" | "reports" | "answers" | undefined);
       if (v.json) console.log(JSON.stringify(list, null, 2));
       else for (const t of list) console.log(`${t.id.padEnd(24)} ${t.scope.padEnd(9)} .${t.ext.padEnd(13)} ${t.description ?? ""}${t.shadows.length ? `  (ghi đè ${t.shadows.join(", ")})` : ""}`);
       return 0;
+    }
+    case "check": {
+      if (!id || !v.file?.[0]) throw new Error("Dùng: smart template check answers/<mẫu> --file <câu trả lời.md>");
+      const f = loadAnswerFormat(v.root, id, v.noUser ? null : undefined);
+      const c = checkAnswer(readFileSync(resolve(v.root, v.file[0]), "utf8"), f);
+      if (v.json) console.log(JSON.stringify(c));
+      else console.log(c.ok ? `Đúng mẫu ${f.id} (${c.words} từ)` : `Chưa đúng mẫu ${f.id}: ${[c.missing.length ? `thiếu ${c.missing.join(", ")}` : "", c.tooLong ? `${c.words} từ > ${f.maxWords}` : ""].filter(Boolean).join("; ")}`);
+      return c.ok ? 0 : 1;
     }
     case "show": {
       const t = id ? store.get(id, v.scope as "user" | undefined) : undefined;

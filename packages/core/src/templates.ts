@@ -4,13 +4,14 @@
  * repo, managed from the IDE; `$SMART_USER_DIR` overrides the location), then the built-ins below.
  *
  * Layout: `<dir>/templates/<category>/<name>.<ext>`; `category` is `docs` (name = design doc
- * type, e.g. `adr`) or `reports`. The id of a template is `<category>/<name>`.
+ * type, e.g. `adr`), `reports`, or `answers` (answer formats for agents, see answers.ts).
+ * The id of a template is `<category>/<name>`.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultUserDir } from "./registry.js";
 
-export type TemplateCategory = "docs" | "reports";
+export type TemplateCategory = "docs" | "reports" | "answers";
 export type TemplateScope = "workspace" | "user" | "builtin";
 
 export interface TemplateInfo {
@@ -198,9 +199,132 @@ date: {{date}}
 ## Kết luận
 `,
   },
+
+  "answers/doc": {
+    ext: "md",
+    description: "Trả lời câu hỏi về tài liệu thiết kế",
+    body: `---
+description: Trả lời câu hỏi về tài liệu thiết kế
+max_words: 180
+---
+## Trả lời
+1–3 câu trả lời thẳng vào câu hỏi. Có/không thì nói ngay câu đầu.
+
+## Căn cứ
+Gạch đầu dòng: dòng trong tài liệu, nguồn [kb:…], file code đã đọc. Tối đa 4 dòng.
+
+## Đề xuất (nếu có)
+Việc nên làm tiếp, mỗi việc một dòng. Sửa tài liệu thì ghi id đề xuất đã tạo bằng propose_doc_edit.
+`,
+  },
+  "answers/diagram": {
+    ext: "md",
+    description: "Trả lời câu hỏi về sơ đồ (sequence, luồng)",
+    body: `---
+description: Trả lời câu hỏi về sơ đồ
+max_words: 200
+---
+## Trả lời
+1–3 câu trả lời thẳng vào câu hỏi.
+
+## Bước liên quan
+Các message/bước trong sơ đồ liên quan, dạng \`A → B: nội dung\`, tối đa 5 dòng.
+
+## Vấn đề (nếu có)
+Thiếu bước, sai thứ tự, thiếu xử lý lỗi/timeout, lệch với code.
+
+## Đề xuất (nếu có)
+Thay đổi cụ thể cho sơ đồ; sửa file thì qua propose_doc_edit.
+`,
+  },
+  "answers/ui": {
+    ext: "md",
+    description: "Nhận xét vùng chọn trên giao diện / hình",
+    body: `---
+description: Nhận xét vùng chọn trên giao diện hoặc hình
+max_words: 180
+---
+## Nhận xét
+1–2 câu: vùng chọn là gì và trả lời câu hỏi.
+
+## Vấn đề
+Bảng | Mức | Phần tử | Mô tả |, mức là cao/vừa/thấp. Không có thì ghi “Không có.”.
+
+## Đề xuất (nếu có)
+Thay đổi cụ thể (chữ, bố cục, trạng thái, khả năng tiếp cận).
+`,
+  },
+  "answers/spec": {
+    ext: "md",
+    description: "Trả lời câu hỏi về đặc tả API (OpenAPI, AsyncAPI, proto)",
+    body: `---
+description: Trả lời câu hỏi về đặc tả API
+max_words: 200
+---
+## Trả lời
+1–3 câu trả lời thẳng vào câu hỏi.
+
+## Tương thích
+Thay đổi đang bàn có phá vỡ client hiện tại không (có/không) và vì sao; ai bị ảnh hưởng.
+
+## Đề xuất (nếu có)
+Thay đổi đặc tả cụ thể (path, field, version); sửa file thì qua propose_doc_edit.
+`,
+  },
+  "answers/review": {
+    ext: "md",
+    description: "Kết quả review (bước review trong playbook)",
+    body: `---
+description: Kết quả review
+max_words: 250
+---
+## Kết luận
+Một dòng: Đạt / Cần sửa / Chặn, kèm lý do chính.
+
+## Phát hiện
+Bảng | Mức | Vị trí | Mô tả |, mức là chặn/cao/vừa/thấp, sắp theo mức. Không có thì ghi “Không có.”.
+
+## Việc tiếp theo
+Tối đa 5 gạch đầu dòng, việc cụ thể ai cũng làm được.
+`,
+  },
+  "answers/plan": {
+    ext: "md",
+    description: "Kế hoạch thực hiện (bước lập kế hoạch trong playbook)",
+    body: `---
+description: Kế hoạch thực hiện
+max_words: 250
+---
+## Mục tiêu
+1–2 câu: xong thì cái gì đúng.
+
+## Các bước
+Danh sách đánh số, mỗi bước một dòng, nêu file/thành phần bị đụng.
+
+## Rủi ro (nếu có)
+Rủi ro và cách kiểm, tối đa 3 dòng.
+`,
+  },
+  "answers/handoff": {
+    ext: "md",
+    description: "Bàn giao sau khi làm (bước thực hiện trong playbook)",
+    body: `---
+description: Bàn giao sau khi làm
+max_words: 200
+---
+## Đã làm
+Gạch đầu dòng ngắn, mỗi thay đổi một dòng.
+
+## Kiểm tra
+Lệnh/test đã chạy và kết quả (đạt/lỗi). Chưa chạy thì nói rõ.
+
+## Còn lại (nếu có)
+Việc chưa xong hoặc cần người quyết.
+`,
+  },
 };
 
-const ID = /^(docs|reports)\/[\w.-]+$/;
+const ID = /^(docs|reports|answers)\/[\w.-]+$/;
 
 export class TemplateStore {
   constructor(
@@ -219,7 +343,7 @@ export class TemplateStore {
     const dir = this.dirOf(scope);
     const out: { id: string; ext: string; path: string }[] = [];
     if (!dir) return out;
-    for (const cat of ["docs", "reports"] as const) {
+    for (const cat of ["docs", "reports", "answers"] as const) {
       const d = join(dir, cat);
       if (!existsSync(d)) continue;
       for (const f of readdirSync(d)) {
@@ -265,7 +389,7 @@ export class TemplateStore {
 
   /** Create or replace a template in the user (default) or workspace scope. Returns its file. */
   save(id: string, body: string, opts: { scope?: "user" | "workspace"; ext?: string } = {}): string {
-    if (!ID.test(id)) throw new Error(`Id template không hợp lệ: "${id}" (dạng docs/<loại> hoặc reports/<tên>).`);
+    if (!ID.test(id)) throw new Error(`Id template không hợp lệ: "${id}" (dạng docs/<loại>, reports/<tên> hoặc answers/<tên>).`);
     const scope = opts.scope ?? "user";
     const dir = this.dirOf(scope);
     if (!dir) throw new Error(scope === "user" ? "Phạm vi người dùng đang tắt (--no-user)." : "Không có workspace.");

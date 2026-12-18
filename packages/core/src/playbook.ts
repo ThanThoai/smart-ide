@@ -91,7 +91,7 @@ export interface PlaybookModel {
 const STEP_ID = /^[a-z0-9][\w-]*$/i;
 
 /** Problems that would stop the model from being saved or run. */
-export function validatePlaybookModel(m: PlaybookModel, agents?: string[]): string[] {
+export function validatePlaybookModel(m: PlaybookModel, agents?: string[], formats?: string[]): string[] {
   const errs: string[] = [];
   if (!/^[a-z0-9][\w-]*$/i.test(m.id ?? "")) errs.push("Id quy trình chỉ gồm chữ, số, - và _.");
   if (!m.description?.trim()) errs.push("Thiếu mô tả.");
@@ -104,7 +104,11 @@ export function validatePlaybookModel(m: PlaybookModel, agents?: string[]): stri
     seen.add(s.id);
     const r = PlaybookStepConfig.safeParse(s.config);
     if (!r.success) for (const iss of r.error.issues) errs.push(`${at}: ${iss.path.join(".") || "cấu hình"}: ${iss.message}`);
-    else if (agents && !agents.includes(r.data.agent)) errs.push(`${at}: không có agent "${r.data.agent}".`);
+    else {
+      if (agents && !agents.includes(r.data.agent)) errs.push(`${at}: không có agent "${r.data.agent}".`);
+      const f = r.data.format?.replace(/^answers\//, "");
+      if (f && formats && !formats.includes(f)) errs.push(`${at}: không có mẫu trả lời "answers/${f}".`);
+    }
     for (const ref of `${s.prompt} ${s.config?.when ?? ""}`.matchAll(/\{\{\s*steps\.([\w-]+)\./g)) {
       const j = m.steps.findIndex((x) => x.id === ref[1]);
       if (j < 0) errs.push(`${at}: tham chiếu bước không tồn tại "${ref[1]}".`);
