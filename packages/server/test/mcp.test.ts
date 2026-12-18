@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { SmartWorkspace } from "@smart-ide/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readUsageLog } from "@smart-ide/core";
 import { createMcpServer } from "../src/mcp.js";
 
 function workspace(): string {
@@ -67,6 +68,14 @@ describe("MCP server", () => {
     const pb = JSON.parse(textOf(await client.callTool({ name: "get_playbook", arguments: { id: "p" } })));
     expect(pb.steps).toEqual([{ id: "a", agent: "coder", checkpoint: "approve", prompt: "Làm {{inputs.x}}." }]);
     expect(pb.context).toBe("Chung.");
+    // every knowledge / skill call lands in the usage log (dashboard)
+    const log = readUsageLog(ws.root).map((e) => [e.kind, e.ids.join(",")]);
+    expect(log).toEqual(expect.arrayContaining([
+      ["kb_search", "architecture/auth"],
+      ["kb_read", "architecture/auth"],
+      ["skill_load", "db-migration"],
+      ["skill_file", "db-migration"],
+    ]));
   });
 
   it("returns tool errors instead of throwing", async () => {
