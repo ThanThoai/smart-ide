@@ -51,7 +51,8 @@ function setup() {
     }
     throw new Error("expected failure");
   };
-  return { root, home, smart, smartFail };
+  const smartWith = async (extra: Record<string, string>, ...a: string[]) => (await run(process.execPath, [BIN, ...a, "--root", root], { env: { ...env, ...extra } })).stdout;
+  return { root, home, smart, smartFail, smartWith };
 }
 
 describe("smart CLI: docs area, templates, workflow builder", () => {
@@ -117,10 +118,34 @@ describe("smart CLI: docs area, templates, workflow builder", () => {
     const mine = { ...model, id: "hotfix", description: "Sửa lỗi gấp", steps: [model.steps[0], { id: "fix", config: { agent: "coder", checkpoint: "approve" }, prompt: "Sửa theo {{steps.analyze.summary}}" }] };
     const bad = await smartFail("playbook", "save", "--data", JSON.stringify({ ...mine, steps: [{ id: "fix", config: { agent: "ghost" }, prompt: "" }] }));
     expect(JSON.parse(bad.stdout).errors).toEqual(['Bước 1 "fix": không có agent "ghost".']);
+    const badFmt = await smartFail("playbook", "validate", "--data", JSON.stringify({ ...mine, steps: [{ id: "fix", config: { agent: "coder", format: "nope" }, prompt: "" }] }));
+    expect(JSON.parse(badFmt.stdout).errors).toEqual(['Bước 1 "fix": không có mẫu trả lời "answers/nope".']);
     const saved = JSON.parse(await smart("playbook", "save", "--data", JSON.stringify(mine)));
     expect(saved.path).toBe(join(root, ".smart/playbooks/hotfix.md"));
     expect(readFileSync(saved.path, "utf8")).toContain("## fix\n```yaml\nagent: coder\ncheckpoint: approve\n```\nSửa theo {{steps.analyze.summary}}");
     expect(await smart("validate")).not.toMatch(/hotfix.*lỗi/);
     expect(JSON.parse(await smart("list", "--type", "playbook", "--json")).map((p: { id: string }) => p.id)).toContain("hotfix");
   }, 60000);
+
+  it("answer formats: doc ask asks for one, repairs once, keeps the check on the thread", async () => {
+    const { root, smart, smartWith } = setup();
+    const ans = JSON.parse(await smart("templates", "--kind", "answers", "--json")).map((t: { id: string }) => t.id);
+    expect(ans).toContain("answers/review");
+    const fake = { SMART_CLI_CLAUDE_CODE: join(repo, "packages/core/test/fixtures/fake-answer.mjs") };
+    const r = JSON.parse(await smartWith(fake, "doc", "ask", "docs/idp/orders.openapi.yaml", "--line", "5", "--agent", "analyst", "--format", "doc", "TTL?", "--json"));
+    expect(r.format).toMatchObject({ format: "answers/doc", ok: true, repaired: true });
+    expect(r.answer).toMatch(/^## Trả lời\nCó, TTL là 30 phút\./);
+    const t = new ThreadStore(root).get(r.thread);
+    expect(t.format).toMatchObject({ ok: true });
+    // the spec format is picked for an IDP file when --format is not given
+    const r2 = JSON.parse(await smartWith({ ...fake, FAKE_ANSWER: "good" }, "doc", "ask", "docs/idp/orders.openapi.yaml", "--line", "5", "--agent", "analyst", "q", "--json"));
+    expect(r2.format).toMatchObject({ format: "answers/spec" });
+    const none = JSON.parse(await smartWith({ ...fake, FAKE_ANSWER: "good" }, "doc", "ask", "docs/idp/orders.openapi.yaml", "--line", "5", "--agent", "analyst", "--format", "none", "q", "--json"));
+    expect(none.format).toBeUndefined();
+
+    writeFileSync(join(root, "a.md"), "## Kết luận\nĐạt.\n## Phát hiện\nKhông có.\n## Việc tiếp theo\n- merge");
+    expect(await smart("template", "check", "answers/review", "--file", "a.md")).toMatch(/Đúng mẫu answers\/review/);
+    writeFileSync(join(root, "b.md"), "Đạt.");
+    await expect(smart("template", "check", "answers/review", "--file", "b.md")).rejects.toThrow(/thiếu Kết luận, Phát hiện, Việc tiếp theo/);
+  });
 });

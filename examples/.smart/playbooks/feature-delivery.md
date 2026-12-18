@@ -16,6 +16,7 @@ Phân tích yêu cầu: {{inputs.ticket}}. Liệt kê tri thức liên quan.
 ## design
 ```yaml
 agent: architect
+format: plan
 checkpoint: approve
 ```
 Đề xuất thiết kế cho {{steps.analyze.summary}}
@@ -38,6 +39,7 @@ Chạy test, sửa lỗi tối đa 3 vòng.
 ## review
 ```yaml
 agent: reviewer
+format: review
 checkpoint: approve
 ```
 Review toàn bộ thay đổi của lần chạy này.
