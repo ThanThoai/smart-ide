@@ -47,7 +47,7 @@ describe("MCP server", () => {
   it("lists the §6.3 tools (read tools + M4/M5 outputs and proposals)", async () => {
     const names = (await client.listTools()).tools.map((t) => t.name).sort();
     expect(names).toEqual([
-      "get_playbook", "list_playbooks", "list_skills", "load_skill", "propose_doc_edit", "propose_knowledge_edit",
+      "get_playbook", "list_playbooks", "list_skills", "load_skill", "propose_doc_create", "propose_doc_edit", "propose_knowledge_edit",
       "read_knowledge", "read_skill_file", "search_knowledge", "set_output", "write_knowledge",
     ]);
   });

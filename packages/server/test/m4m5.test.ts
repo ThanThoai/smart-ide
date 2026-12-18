@@ -47,7 +47,7 @@ describe("MCP tools for M4/M5", () => {
     const ws = SmartWorkspace.open(root, { userDir: null });
     const client = await connect(ws, { agentId: "architect", sessionId: "sess-1" });
     const tools = (await client.listTools()).tools.map((t) => t.name);
-    expect(tools).toEqual(expect.arrayContaining(["set_output", "propose_doc_edit", "propose_knowledge_edit", "write_knowledge"]));
+    expect(tools).toEqual(expect.arrayContaining(["set_output", "propose_doc_edit", "propose_doc_create", "propose_knowledge_edit", "write_knowledge"]));
     expect(tools).not.toContain("check_vulnerabilities"); // vuln-db is off until enabled
 
     await client.callTool({ name: "set_output", arguments: { key: "summary", value: "phân trang bằng cursor" } });
@@ -72,6 +72,9 @@ describe("MCP tools for M4/M5", () => {
     expect(wp).toMatchObject({ kind: "knowledge", knowledgeId: "decisions/pagination", before: null });
     expect((wp as { after: string }).after).toMatch(/^---\ntags: \[decision\]\n---\n# Phân trang/);
     expect(isError(await client.callTool({ name: "write_knowledge", arguments: { path: "conventions/redis", content: "x" } }))).toBe(true);
+    const created = await client.callTool({ name: "propose_doc_create", arguments: { path: "docs/diagrams/pay.archify.json", content: '{"schema_version":1}', rationale: "vẽ bằng Archify" } });
+    expect(new ProposalStore(root).get(JSON.parse(textOf(created)).proposal)).toMatchObject({ kind: "doc", create: true, path: "docs/diagrams/pay.archify.json", agent: "architect" });
+    expect(textOf(await client.callTool({ name: "propose_doc_create", arguments: { path: "src/x.ts", content: "x" } }))).toMatch(/không khớp loại tài liệu/);
     await client.close();
     ws.close();
   });
