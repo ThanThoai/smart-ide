@@ -1,0 +1,311 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "team_sources": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "sources": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "group": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "git",
+              "mcp",
+              "path"
+            ]
+          },
+          "trust": {
+            "type": "string",
+            "enum": [
+              "external",
+              "team",
+              "workspace"
+            ]
+          },
+          "sync": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "on_open",
+              "hourly",
+              "daily",
+              "weekly"
+            ]
+          },
+          "default_tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "license": {
+            "type": "string"
+          },
+          "send": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "ref": {
+                  "type": "string"
+                },
+                "paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "additionalProperties": {}
+            }
+          },
+          "url": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "path": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "trust"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    "embedding": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider"
+      ],
+      "additionalProperties": {}
+    },
+    "retrieval": {
+      "type": "object",
+      "properties": {
+        "k": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "rrf_k": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": {}
+    },
+    "design_docs": {
+      "type": "object",
+      "properties": {
+        "types": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "match": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                ]
+              },
+              "template": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "match"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "as_source": {
+          "type": "string"
+        },
+        "threads": {
+          "type": "object",
+          "properties": {
+            "commit": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": {}
+        }
+      },
+      "additionalProperties": {}
+    },
+    "cli_adapters": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "terminal_command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "resume": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt_via": {
+            "default": "arg",
+            "type": "string",
+            "enum": [
+              "arg",
+              "stdin"
+            ]
+          },
+          "output": {
+            "default": "text",
+            "type": "string",
+            "enum": [
+              "text",
+              "jsonl"
+            ]
+          },
+          "system_prompt": {
+            "default": "prepend",
+            "type": "string",
+            "enum": [
+              "token",
+              "prepend"
+            ]
+          },
+          "mcp": {
+            "type": "object",
+            "properties": {
+              "via": {
+                "type": "string",
+                "enum": [
+                  "file",
+                  "none"
+                ]
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "via"
+            ],
+            "additionalProperties": {}
+          },
+          "idle_pattern": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    "worktree": {
+      "type": "object",
+      "properties": {
+        "setup": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": {}
+    },
+    "session": {
+      "type": "object",
+      "properties": {
+        "on_done": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "pr",
+            "merge"
+          ]
+        }
+      },
+      "additionalProperties": {}
+    }
+  },
+  "additionalProperties": {}
+}

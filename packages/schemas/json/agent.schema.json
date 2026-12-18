@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "runtime": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "default": "cli",
+          "type": "string",
+          "enum": [
+            "cli",
+            "api"
+          ]
+        },
+        "cli": {
+          "default": "claude-code",
+          "type": "string"
+        },
+        "mode": {
+          "default": "terminal",
+          "type": "string",
+          "enum": [
+            "terminal",
+            "headless"
+          ]
+        },
+        "isolation": {
+          "type": "string",
+          "enum": [
+            "worktree",
+            "none"
+          ]
+        }
+      },
+      "additionalProperties": {}
+    },
+    "model": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fallback": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": {}
+    },
+    "temperature": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 2
+    },
+    "tools": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "skills": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "knowledge": {
+      "type": "object",
+      "properties": {
+        "include_tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "exclude_tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "auto_inject": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "max_tokens": {
+              "default": 3000,
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "k": {
+              "default": 6,
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": {}
+        }
+      },
+      "additionalProperties": {}
+    },
+    "permissions": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "enum": [
+          "allow",
+          "ask",
+          "deny"
+        ]
+      }
+    },
+    "sources": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "search",
+          "none"
+        ]
+      }
+    }
+  },
+  "required": [
+    "id",
+    "description"
+  ],
+  "additionalProperties": {}
+}
