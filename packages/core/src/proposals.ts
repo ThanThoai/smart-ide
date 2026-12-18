@@ -18,6 +18,10 @@ export interface DocAnchor {
   line_start: number;
   line_end?: number;
   quote?: string;
+  /** §4.7 `rect` anchor on an image or UI mock: fractions (0–1) of the rendered width/height. */
+  rect?: { x: number; y: number; w: number; h: number };
+  /** Workspace-relative path of the cropped selection image sent with the question. */
+  image?: string;
 }
 
 interface ProposalBase {
@@ -37,6 +41,8 @@ export interface DocProposal extends ProposalBase {
   anchor: DocAnchor;
   old: string;
   new: string;
+  /** A new document: `new` is its full content and the file must not exist yet. */
+  create?: boolean;
 }
 
 export interface KnowledgeProposal extends ProposalBase {
@@ -150,6 +156,26 @@ export class ProposalStore {
     return this.save({ kind: "doc", id: this.newId("doc"), state: "open", createdAt: new Date().toISOString(), ...input, path: rel });
   }
 
+  /** Propose a new design doc (e.g. an Archify diagram drawn by an agent); written on accept. */
+  proposeDocCreate(input: { path: string; content: string; rationale?: string; session?: string; agent?: string; allowed?: (rel: string) => boolean }): DocProposal {
+    const abs = insideRoot(this.root, input.path);
+    const rel = relative(this.root, abs).split("\\").join("/");
+    if (rel.startsWith(".smart/")) throw new Error("Không tạo tài liệu trong .smart/; tri thức dùng write_knowledge.");
+    if (input.allowed && !input.allowed(rel)) throw new Error(`${rel} không khớp loại tài liệu thiết kế nào (design_docs.types).`);
+    if (existsSync(abs)) throw new Error(`Đã có ${rel}; dùng propose_doc_edit để sửa.`);
+    if (!input.content.trim()) throw new Error("Nội dung trống.");
+    if (/\.json$/.test(rel)) {
+      try {
+        JSON.parse(input.content);
+      } catch (e) {
+        throw new Error(`JSON lỗi: ${(e as Error).message}`);
+      }
+    }
+    const secrets = redactSecrets(input.content).found;
+    if (secrets.length) throw new Error(`Nội dung có chuỗi giống secret (${secrets.join(", ")}); hãy bỏ đi rồi đề xuất lại.`);
+    return this.save({ kind: "doc", id: this.newId("doc"), state: "open", createdAt: new Date().toISOString(), path: rel, anchor: { line_start: 1 }, old: "", new: input.content, create: true, rationale: input.rationale, session: input.session, agent: input.agent });
+  }
+
   proposeKnowledge(input: { knowledgeId: string; content: string; rationale?: string; session?: string; agent?: string; mustExist?: boolean }): KnowledgeProposal {
     const id = input.knowledgeId.replace(/\.md$/, "").replace(/^\/+/, "");
     if (!/^[\w.-]+(\/[\w.-]+)*$/.test(id) || id.split("/").some((seg) => seg === "." || seg === "..")) throw new Error(`Id tri thức không hợp lệ: ${input.knowledgeId}`);
@@ -184,6 +210,7 @@ export class ProposalStore {
   preview(id: string): { path: string; before: string; after: string; diff: string } {
     const p = this.get(id);
     if (p.kind === "knowledge") return { path: p.path, before: p.before ?? "", after: p.after, diff: lineDiff(p.before ?? "", p.after) };
+    if (p.create) return { path: p.path, before: "", after: p.new, diff: lineDiff("", p.new) };
     const before = readFileSync(insideRoot(this.root, p.path), "utf8");
     const after = applyDocEdit(before, p);
     return { path: p.path, before, after, diff: lineDiff(before, after) };
@@ -194,7 +221,11 @@ export class ProposalStore {
     const p = this.get(id);
     if (p.state !== "open") throw new Error(`Đề xuất ${p.id} đã ${p.state === "accepted" ? "được chấp nhận" : "bị bỏ"}.`);
     const abs = insideRoot(this.root, p.path);
-    if (p.kind === "doc") {
+    if (p.kind === "doc" && p.create) {
+      if (existsSync(abs)) throw new Error(`Đã có ${p.path}; đề xuất tạo mới không còn áp dụng được.`);
+      mkdirSync(dirname(abs), { recursive: true });
+      writeFileSync(abs, p.new);
+    } else if (p.kind === "doc") {
       writeFileSync(abs, applyDocEdit(readFileSync(abs, "utf8"), p));
     } else {
       const cur = existsSync(abs) ? readFileSync(abs, "utf8") : null;
