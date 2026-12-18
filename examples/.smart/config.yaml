@@ -20,7 +20,7 @@ sources:
 design_docs:
   types:
     system-design: { match: "docs/design/**/*.md" }
-    sequence: { match: "docs/diagrams/**/*.mmd" }
+    sequence: { match: ["docs/diagrams/**/*.mmd", "docs/diagrams/**/*.puml", "docs/diagrams/**/*.archify.json"] }
     ui: { match: ["docs/ui/**/*.html", "docs/ui/**/*.png"] }
   threads: { commit: false }
 
