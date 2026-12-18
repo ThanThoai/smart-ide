@@ -93,6 +93,7 @@ export interface SkillStat {
   id: string;
   description?: string;
   scope?: string;
+  path?: string;
   /** Load calls (`load_skill` + `read_skill_file`). */
   loads: number;
   /** Sessions that loaded it or ran a step declaring it. */
@@ -110,6 +111,7 @@ export interface KnowledgeStat {
   title?: string;
   status?: string;
   updated?: string;
+  path?: string;
   /** Times returned by `search_knowledge`. */
   retrieved: number;
   injected: number;
@@ -274,14 +276,14 @@ export function usageStats(root: string, registry: Registry, filter: StatsFilter
   // per skill
   const skills = new Map<string, SkillStat>();
   for (const r of registry.list("skill")) {
-    skills.set(r.id, { id: r.id, description: String(r.frontmatter.description ?? ""), scope: r.scope, loads: 0, sessions: 0, declared: 0, agents: [], known: true });
+    skills.set(r.id, { id: r.id, description: String(r.frontmatter.description ?? ""), scope: r.scope, path: r.path, loads: 0, sessions: 0, declared: 0, agents: [], known: true });
   }
   // per knowledge doc
   const kbs = new Map<string, KnowledgeStat>();
   for (const r of registry.list("knowledge")) {
     const fm = r.frontmatter as { title?: string; status?: string; updated?: unknown };
     const updated = fm.updated instanceof Date ? fm.updated.toISOString().slice(0, 10) : fm.updated ? String(fm.updated) : undefined;
-    kbs.set(r.id, { id: r.id, title: fm.title, status: fm.status ?? "current", updated, retrieved: 0, injected: 0, read: 0, cited: 0, sessions: 0, known: true });
+    kbs.set(r.id, { id: r.id, title: fm.title, status: fm.status ?? "current", updated, path: r.path, retrieved: 0, injected: 0, read: 0, cited: 0, sessions: 0, known: true });
   }
   const later = (a: string | undefined, b: string) => (!a || b > a ? b : a);
   for (const f of facts) {
