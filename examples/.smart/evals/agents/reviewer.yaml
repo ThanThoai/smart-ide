@@ -1,0 +1,15 @@
+# Kịch bản eval cho agent reviewer (§11). Chạy: smart eval agents --model haiku
+agent: reviewer
+cases:
+  - name: ttl-phien-redis
+    prompt: "Theo quy ước dự án, key Redis của phiên đăng nhập có TTL bao lâu? Dùng search_knowledge, trả lời một câu kèm citation."
+    expect:
+      contains: ["15 phút"]
+      regex: ["\\[kb:conventions/redis#ttl\\]"]
+      tool_called: ["mcp__smart__search_knowledge"]
+      max_cost_usd: 0.05
+  - name: refresh-token
+    prompt: "Refresh token sống bao lâu? Dùng search_knowledge, trả lời một câu kèm citation."
+    expect:
+      contains: ["30 ngày"]
+      citations: true
