@@ -88,6 +88,8 @@ Archify (github.com/tt-a1i/archify) diagrams: `docs/diagrams/*.archify.json` (`s
 
 Templates live per user in `~/.smart/templates/<docs|reports>/<name>.<ext>` (`SMART_USER_DIR` moves it); a repo can override them in `.smart/templates/`. Placeholders: `{{title}}`, `{{date}}`, `{{owner}}`, `{{number}}` (ADR) and, for ADRs created by "Chốt", `{{context}}` / `{{decision}}`.
 
+Answer formats (`answers/<name>` templates, same stores) fix the shape of answers that Smart asks for and keeps: `smart doc ask` picks `doc`, `diagram`, `ui` or `spec` from the selection (`--format <name>|none` overrides), and a playbook step can set `format: plan|review|handoff|…`. Each `## heading` is a required section (suffix `(nếu có)` makes it optional) and `max_words` caps the length. The prompt asks the agent to answer in that skeleton with no preamble; narration before the answer is dropped, and an answer that misses a required section (or runs past 1.5 × `max_words`) gets one rewrite turn in the same session (`answers.repair: false` in `.smart/config.yaml` turns that off, `answers.enabled: false` turns formats off for doc questions). The result of the check is stored on the thread / step and shown on the thread card. "Chốt" takes the conclusion from the `Trả lời` / `Kết luận` / `Nhận xét` section, and an ADR's consequences from `Đề xuất`. `smart template check answers/<name> --file <answer.md>` checks an answer by hand. Free-form terminal sessions are not constrained.
+
 Agents never write docs or knowledge directly: they call `propose_doc_edit`, `propose_knowledge_edit` or `write_knowledge` (MCP), and you review the proposal in the Docs / Knowledge Sources areas or with `smart proposal`. CI: `.github/workflows/ci.yml`.
 
 ## Editor (Code-OSS fork)
