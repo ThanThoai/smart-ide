@@ -1,0 +1,22 @@
+{
+  "name": "@smart-ide/server",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "smartd": "dist/bin.js",
+    "smart": "dist/bin.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@smart-ide/core": "workspace:*",
+    "@smart-ide/schemas": "workspace:*",
+    "node-pty": "1.1.0",
+    "zod": "4.6.7"
+  }
+}
