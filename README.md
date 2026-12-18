@@ -12,7 +12,7 @@ Design: [docs/design.md](docs/design.md). License: Apache-2.0.
 | `packages/server` | `smartd` / `smart`: CLI, MCP server (stdio), daemon that keeps session PTYs alive (`node-pty`, unix socket) |
 | `packages/vscode` | Legacy extension (layout G1): Work area (sessions by state), Knowledge Sources area, session terminals (Pseudoterminal attached to smartd), diff review, "Request changes", "Finish…", search in sources |
 
-Not done yet: embeddings and the vector branch (§15.2), `run_playbook` / `delegate` / `approve` MCP tools, per-line review comments (comments are currently sent as a list), thread "Resolve" button, region selection on images/UI, IDP spec validation, doc templates and PlantUML. See docs/design.md §14 for the roadmap.
+Not done yet: embeddings and the vector branch (§15.2), `run_playbook` / `delegate` / `approve` MCP tools, per-line review comments (comments are currently sent as a list), parallel (DAG) playbook steps. See docs/design.md §14 for the roadmap.
 
 ## Running
 
@@ -67,6 +67,26 @@ smart sources · smart sources sync [name]    # git/path source collections
 smart eval agents --model haiku              # .smart/evals/agents/*.yaml
 smart eval --min-recall 0.9 --min-mrr 0.8    # CI gate for retrieval
 ```
+
+Docs area (§4.7), templates and the workflow builder:
+
+```sh
+smart doc new adr "Use Redis for sessions"   # from the type's template; ADRs are numbered
+smart doc messages docs/diagrams/pay.puml    # Mermaid (.mmd) and PlantUML (.puml) messages
+smart doc render docs/diagrams/pay.puml      # PlantUML → SVG (local plantuml, or design_docs.plantuml.server)
+smart doc ask docs/ui/login.html --rect 0.1,0.3,0.5,0.2 --quote '<button>…' --agent architect "Is this clear?"
+smart doc thread resolve <thread> --to doc|adr [--text "…"]   # "Chốt": fold the conclusion into the doc or a new ADR
+smart doc thread prompt <thread>             # continue a thread in a terminal session
+smart doc check [file] [--base HEAD]         # OpenAPI/AsyncAPI/protobuf checks + breaking changes vs a git ref
+smart templates · smart template show|new|edit|delete <docs/<type>|reports/<name>>
+smart report new weekly "Week 51"            # reports from ~/.smart/templates/reports (repo .smart/templates overrides)
+smart related                                # knowledge applies_to + doc related globs (CodeLens on code files)
+smart playbook model <id> · smart playbook validate|save --data '<json>'   # backs the visual workflow builder
+```
+
+Archify (github.com/tt-a1i/archify) diagrams: `docs/diagrams/*.archify.json` (`sequence` and `workflow` JSON IR) render natively in the Docs area; Mermaid/PlantUML sequence diagrams can switch to an Archify view and export `.archify.json`; the workflow builder draws playbooks as Archify workflows. Agents draw them with the `archify-diagram` skill and the MCP tool `propose_doc_create`.
+
+Templates live per user in `~/.smart/templates/<docs|reports>/<name>.<ext>` (`SMART_USER_DIR` moves it); a repo can override them in `.smart/templates/`. Placeholders: `{{title}}`, `{{date}}`, `{{owner}}`, `{{number}}` (ADR) and, for ADRs created by "Chốt", `{{context}}` / `{{decision}}`.
 
 Agents never write docs or knowledge directly: they call `propose_doc_edit`, `propose_knowledge_edit` or `write_knowledge` (MCP), and you review the proposal in the Docs / Knowledge Sources areas or with `smart proposal`. CI: `.github/workflows/ci.yml`.
 
