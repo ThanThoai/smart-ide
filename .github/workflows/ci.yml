@@ -1,0 +1,52 @@
+# Smart IDE CI (docs/design.md §11): tests + retrieval eval on every push; agent evals with a real
+# Claude Code when the repository has an ANTHROPIC_API_KEY secret.
+name: ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable
+      - run: corepack pnpm install --frozen-lockfile
+      - run: corepack pnpm test
+      - name: Retrieval eval (recall@5, MRR)
+        run: node packages/server/dist/bin.js eval --root examples --no-user -k 5 --min-recall 0.9 --min-mrr 0.8
+      - name: Validate example workspace
+        run: node packages/server/dist/bin.js validate --root examples --no-user
+
+  agent-evals:
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - name: Skip without API key
+        id: key
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "run=false" >> "$GITHUB_OUTPUT"; echo "No ANTHROPIC_API_KEY secret: agent evals skipped."; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.run == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.key.outputs.run == 'true'
+        with:
+          node-version: 24
+      - if: steps.key.outputs.run == 'true'
+        run: |
+          corepack enable
+          corepack pnpm install --frozen-lockfile
+          corepack pnpm build
+          npm install -g @anthropic-ai/claude-code
+      - name: Agent evals (.smart/evals/agents, model haiku)
+        if: steps.key.outputs.run == 'true'
+        run: node packages/server/dist/bin.js eval agents --root examples --no-user --model haiku
