@@ -57,7 +57,7 @@ export function exe(adapter: { id: string; command: string }): string {
 export function cliEnv(session: SessionRecord): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
-  for (const k of ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT"]) delete env[k];
+  for (const k of ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_CHILD_SESSION"]) delete env[k];
   env.SMART_SESSION = session.id;
   env.SMART_ROOT = session.root;
   return env;
