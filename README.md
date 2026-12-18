@@ -92,6 +92,29 @@ Answer formats (`answers/<name>` templates, same stores) fix the shape of answer
 
 Agents never write docs or knowledge directly: they call `propose_doc_edit`, `propose_knowledge_edit` or `write_knowledge` (MCP), and you review the proposal in the Docs / Knowledge Sources areas or with `smart proposal`. CI: `.github/workflows/ci.yml`.
 
+## Usage dashboard
+
+How much agents use the project's skills and knowledge, in the spirit of Devin's usage dashboards. Everything is computed locally from the workspace; nothing is sent anywhere.
+
+```bash
+smart stats                      # last 30 days: rates, per-skill and per-knowledge usage
+smart stats --days 7 --agent analyst --cli claude-code --playbook feature-delivery --json
+```
+
+In the editor: **Smart: Thống kê sử dụng skill và tri thức** (or the graph button in the Nguồn view) opens a dashboard with four tabs: Tổng quan (KPI tiles and a daily chart), Skill, Tri thức, and Agent & playbook. Filters: 7/30/90 days or everything, agent, CLI, playbook.
+
+Data: session records and events in `.smart/.runs/` (tool calls, `[kb:…]` citations in answers), plus `.smart/.runs/usage.jsonl`, which smartd appends to on every `search_knowledge` (with the entries it returned), `read_knowledge`, `load_skill`, `read_skill_file` and every auto-inject. Answer-format checks come from threads and playbook runs.
+
+Definitions, per session in the range:
+
+- **uses knowledge**: searched or read the knowledge base, had entries auto-injected, or cited `[kb:…]`;
+- **citation rate**: sessions whose answer cites `[kb:…]` divided by sessions that use knowledge;
+- **uses skills**: called `load_skill` / `read_skill_file`, or ran a playbook step that declares `skills:`;
+- **coverage**: knowledge entries / skills used at least once in the range, out of all of them;
+- **answer format**: answers (threads, playbook steps) that have every required section and are not too long.
+
+Sessions from before the usage log existed still count tool calls and citations, but not search results or auto-inject.
+
 ## Editor (Code-OSS fork)
 
 The editor lives in a separate repo, `smart-ide-editor` (docs/design.md §2, §14.1). Build: `scripts/smart/bundle-smartd.sh` (bundles smartd from this repo), `pnpm run compile-client`, then run `./scripts/code.sh <repo with .smart/>`; macOS packaging: `scripts/smart/build-mac.sh`.
