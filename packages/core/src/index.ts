@@ -22,3 +22,5 @@ export * from "./docs.js";
 export * from "./sources.js";
 export * from "./agentEvals.js";
 export * from "./vulns.js";
+export * from "./idp.js";
+export * from "./templates.js";

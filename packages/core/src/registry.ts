@@ -14,6 +14,11 @@ import { parsePlaybookBody } from "./playbook.js";
 import { readSourceState, sourceFiles } from "./sources.js";
 import type { Diagnostic, Resource, ResourceType, Scope } from "./types.js";
 
+/** User scope directory (§4.1): `$SMART_USER_DIR`, default `~/.smart`. */
+export function defaultUserDir(): string {
+  return process.env.SMART_USER_DIR || join(homedir(), ".smart");
+}
+
 export interface RegistryOptions {
   /** User scope directory (§4.1). Default `~/.smart`; `null` disables it. */
   userDir?: string | null;
@@ -83,7 +88,7 @@ export class Registry {
         sourced.push(r);
       }
     }
-    const userDir = this.opts.userDir === undefined ? join(homedir(), ".smart") : this.opts.userDir;
+    const userDir = this.opts.userDir === undefined ? defaultUserDir() : this.opts.userDir;
     if (userDir && resolve(userDir) !== resolve(this.smartDir)) {
       this.roots.push({ scope: "user", source: "user", dir: userDir });
     }
