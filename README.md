@@ -3,6 +3,13 @@
 An editor built around agents (Claude Code, Codex CLI, Antigravity CLI), skills, playbooks and knowledge sources.
 Design: [docs/design.md](docs/design.md). License: Apache-2.0.
 
+| Doc | Read it for |
+|---|---|
+| [docs/features.md](docs/features.md) | what the editor and CLI do: areas, docs, templates, answer formats, dashboard |
+| [docs/architecture.md](docs/architecture.md) | the system as built: processes, packages, data layout, main flows |
+| [docs/deployment.md](docs/deployment.md) | setting up both repos on another machine, building the app, configuration, troubleshooting |
+| [docs/design.md](docs/design.md) | original design, decisions and roadmap |
+
 ## Status: M5 (editor: Code-OSS fork, F1)
 
 | Package | Contents |
@@ -117,7 +124,7 @@ Sessions from before the usage log existed still count tool calls and citations,
 
 ## Editor (Code-OSS fork)
 
-The editor lives in a separate repo, `smart-ide-editor` (docs/design.md §2, §14.1). Build: `scripts/smart/bundle-smartd.sh` (bundles smartd from this repo), `pnpm run compile-client`, then run `./scripts/code.sh <repo with .smart/>`; macOS packaging: `scripts/smart/build-mac.sh`.
+The editor lives in a separate repo, `smart-ide-editor` (docs/design.md §2, §14.1). Full setup steps: [docs/deployment.md](docs/deployment.md). Build: `scripts/smart/bundle-smartd.sh` (bundles smartd from this repo), `pnpm run compile-client`, then run `./scripts/code.sh <repo with .smart/>`; macOS packaging: `scripts/smart/build-mac.sh`.
 
 ## Extension (legacy, M3)
 

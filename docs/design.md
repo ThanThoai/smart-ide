@@ -858,6 +858,12 @@ All of the following were checked in the built app (fork), several with real Cla
 - **Themes and Copilot:** Smart Light / Smart Dark (`extensions/theme-smart`, built on the 2026 themes) follow the OS light/dark setting by default. Upstream AI is off by default (`chat.disableAIFeatures`, the Copilot CLI command and the terminal hint), configured through `registerDefaultConfigurations` in the Smart contribution, so no new upstream hook point.
 - **F1 acceptance closed:** a real Claude Code terminal session ran end to end in the app: folder trust answered in the terminal, the CLI's own prompt-refine question surfaced as "Waiting for you", the Stop hook moved it to "Needs review", the rail listed the changed file, review in the multi-diff editor, Finish → merge (merge commit on `main`, worktree removed, branch kept).
 
+### 14.4 Answer formats and usage dashboard (2026-12-19)
+
+- **Answer formats:** a third template category `answers/<name>` (built-ins `doc`, `diagram`, `ui`, `spec`, `review`, `plan`, `handoff`) fixes the sections and word cap of answers that Smart asks for and stores: doc questions (format chosen from the selection) and playbook steps (`format:`). Narration before the answer is dropped; a missing required section or more than 1.5 × `max_words` gets one rewrite turn (`answers.repair`). The check is stored on the thread / step and shown as a badge. Free-form terminal sessions are not constrained. Verified with real Claude Code (haiku): both test questions passed on the first try.
+- **Usage dashboard:** smartd appends `kb_search`, `kb_read`, `kb_inject`, `skill_load`, `skill_file` events to `.smart/.runs/usage.jsonl`; `smart stats` joins them with session events, citations, playbook runs and format checks. The editor dashboard has four tabs (Tổng quan, Skill, Tri thức, Agent & playbook) and filters by range, agent, CLI and playbook. "Uses knowledge" means retrieved (search, read, auto-inject) or cited. Workspace-local only.
+- Details: [features.md](features.md) §4, §6; [architecture.md](architecture.md) §4.5, §4.6.
+
 ## 15. Decisions and open questions
 
 ### 15.1 Decided (2026-12-17)
