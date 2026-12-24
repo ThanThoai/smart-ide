@@ -161,6 +161,39 @@ describe("playbook engine (§8, M4)", () => {
   }, 30000);
 });
 
+describe("playbook engine: interrupted and broken steps", () => {
+  const PB = "---\nid: two\ndescription: d\n---\n## first\n```yaml\nagent: analyst\n```\nViệc một.\n\n## second\n```yaml\nagent: analyst\n```\nViệc hai.\n";
+
+  it("a step left `running` by a killed process runs again instead of being skipped", async () => {
+    const root = exampleRepo();
+    writeFileSync(join(root, ".smart/playbooks/two.md"), PB);
+    const { runner } = runnerFor(root);
+    const run = runner.start("two", {});
+    // What the store holds when the process dies mid-step: run and step both `running`, one attempt counted.
+    const file = join(root, ".smart/.runs/playbooks", `${run.id}.json`);
+    const rec = JSON.parse(readFileSync(file, "utf8"));
+    Object.assign(rec.steps[0], { state: "running", attempts: 1, startedAt: new Date().toISOString() });
+    writeFileSync(file, JSON.stringify(rec));
+
+    const r = await runner.advance(run.id);
+    expect(r.state).toBe("done");
+    expect(r.steps.map((s) => s.state)).toEqual(["done", "done"]);
+    expect(r.steps[0]).toMatchObject({ attempts: 1 }); // the interrupted attempt is not counted
+    expect(r.steps[0]!.sessionIds).toHaveLength(1); // it really ran
+    expect(r.steps[0]!.text).toContain("Việc một");
+  }, 30000);
+
+  it("a step whose agent is missing fails the run instead of throwing or passing", async () => {
+    const root = exampleRepo();
+    writeFileSync(join(root, ".smart/playbooks/two.md"), PB.replace("agent: analyst\n```\nViệc hai", "agent: ghost\n```\nViệc hai"));
+    const { runner } = runnerFor(root);
+    const r = await runner.advance(runner.start("two", {}).id);
+    expect(r.state).toBe("failed");
+    expect(r.steps[0]!.state).toBe("done");
+    expect(r.steps[1]).toMatchObject({ state: "failed", error: expect.stringContaining('Không có agent "ghost"') });
+  }, 30000);
+});
+
 describe("design docs and proposals (§4.7, M4)", () => {
   it("lists docs, maps sequence messages to lines, re-anchors by quote", () => {
     const root = exampleRepo();

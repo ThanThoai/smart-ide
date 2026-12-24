@@ -50,6 +50,7 @@ export function customAdapter(id: string, cfg: CliAdapterConfig): CliAdapter {
   return {
     id,
     command: cfg.command[0]!,
+    enforces: [],
     injectFirstPrompt: true,
     capabilities: {
       terminal: true,

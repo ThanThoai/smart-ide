@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import {
   claudeStreamParser,
   codex,
   codexJsonParser,
+  Registry,
   SessionManager,
   type SessionEvent,
 } from "../src/index.js";
@@ -33,6 +34,22 @@ runtime: { cli: codex, isolation: none }
 model: { name: gpt-5.5 }
 ---
 Bạn chỉ đọc.
+`,
+  "agents/readonly.md": `---
+id: readonly
+description: No edits, no shell
+runtime: { cli: claude-code }
+permissions: { edit_file: deny, run_terminal: deny }
+---
+Chỉ đọc.
+`,
+  "agents/readonly-codex.md": `---
+id: readonly-codex
+description: No edits, no shell, on Codex
+runtime: { cli: codex }
+permissions: { edit_file: deny, run_terminal: deny }
+---
+Chỉ đọc.
 `,
   "config.yaml": "worktree:\n  setup: [\"touch .setup-ran\"]\n",
 };
@@ -109,6 +126,28 @@ describe("adapters (§7.4)", () => {
     expect(resumed.args.slice(0, 2)).toEqual(["resume", "th_1"]);
   });
 
+  it("deny permissions become CLI restrictions; what a CLI cannot enforce is a validate warning", () => {
+    const root = gitRepo();
+    const mgr = new SessionManager(root, { userDir: null, smart: SMART });
+    const ro = mgr.create({ agent: "readonly", prompt: "Đọc" });
+    expect(ro.isolation).toBe("none");
+    for (const cmd of [claudeCode.terminal(mgr.context(ro), "Đọc"), claudeCode.headless(mgr.context(ro), "Đọc")]) {
+      expect(cmd.args[cmd.args.indexOf("--disallowedTools") + 1]).toBe("Edit,Write,MultiEdit,NotebookEdit,Bash");
+      expect(cmd.args).not.toContain("--permission-mode");
+    }
+    const rc = mgr.create({ agent: "readonly-codex", prompt: "Đọc" });
+    for (const cmd of [codex.terminal(mgr.context(rc), "Đọc"), codex.headless(mgr.context(rc), "Đọc")]) {
+      expect(cmd.args[cmd.args.indexOf("--sandbox") + 1]).toBe("read-only");
+    }
+    // An agent without a deny gets no restriction flags.
+    const coder = mgr.create({ agent: "coder", prompt: "x" });
+    expect(claudeCode.terminal(mgr.context(coder), "x").args).not.toContain("--disallowedTools");
+
+    const warnings = new Registry(root, { userDir: null }).load().diagnostics.filter((d) => /deny không được CLI/.test(d.message));
+    expect(warnings.map((d) => d.message)).toEqual([expect.stringContaining('permissions.run_terminal: deny không được CLI "codex"')]);
+    expect(warnings[0]!.severity).toBe("warning");
+  });
+
   it("parses Claude stream-json and Codex JSONL into SessionEvents", () => {
     const c = claudeStreamParser();
     const ev: SessionEvent[] = [
@@ -179,6 +218,39 @@ describe("session lifecycle (§7.5)", () => {
     expect(existsSync(s.cwd)).toBe(false);
     expect(execFileSync("git", ["branch", "--list", s.branch!], { cwd: root, encoding: "utf8" }).trim()).toBe("");
     expect(() => mgr.finish(s.id, "merge")).toThrow(/đã kết thúc/);
+  });
+
+  it("a failing worktree.setup leaves no worktree, branch or session behind", () => {
+    const root = gitRepo();
+    writeFileSync(join(root, ".smart/config.yaml"), 'worktree:\n  setup: ["echo boom >&2; exit 7"]\n');
+    const mgr = new SessionManager(root, { userDir: null, smart: SMART });
+    expect(() => mgr.create({ agent: "coder", prompt: "x" })).toThrow(/worktree\.setup lỗi ở lệnh `echo boom >&2; exit 7`: boom/);
+    const git = (...a: string[]) => execFileSync("git", a, { cwd: root, encoding: "utf8" });
+    expect(git("branch", "--list", "smart/*").trim()).toBe("");
+    expect(git("worktree", "list").trim().split("\n")).toHaveLength(1);
+    expect(mgr.store.list()).toEqual([]);
+    expect(existsSync(join(root, ".smart/.runs")) ? readdirSync(join(root, ".smart/.runs")) : []).toEqual([]);
+  });
+
+  it("a conflicting merge is aborted: main checkout untouched, session still finishable", () => {
+    const root = gitRepo();
+    const mgr = new SessionManager(root, { userDir: null, smart: SMART });
+    const s = mgr.create({ agent: "coder", isolation: "worktree" });
+    writeFileSync(join(s.cwd, "app.txt"), "from session\n");
+    writeFileSync(join(root, "app.txt"), "from main\n");
+    const git = (...a: string[]) => execFileSync("git", a, { cwd: root, encoding: "utf8", env: { ...process.env, ...GIT_ENV } });
+    git("commit", "-q", "-am", "main moved");
+    const head = git("rev-parse", "HEAD");
+
+    expect(() => mgr.finish(s.id, "merge")).toThrow(/xung đột ở: app\.txt/);
+    expect(git("rev-parse", "HEAD")).toBe(head);
+    expect(git("status", "--porcelain", "--untracked-files=no")).toBe("");
+    expect(readFileSync(join(root, "app.txt"), "utf8")).toBe("from main\n");
+    expect(existsSync(join(root, ".git/MERGE_HEAD"))).toBe(false);
+    // Session, worktree and branch (with the work committed) are all still there.
+    expect(mgr.store.get(s.id)!.state).not.toBe("done");
+    expect(readFileSync(join(s.cwd, "app.txt"), "utf8")).toBe("from session\n");
+    expect(mgr.finish(s.id, "discard").outcome).toBe("discarded");
   });
 
   it("refuses worktree isolation outside git and api backend", () => {

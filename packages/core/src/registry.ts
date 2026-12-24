@@ -11,6 +11,7 @@ import {
 } from "@smart-ide/schemas";
 import { parseFrontmatter } from "./frontmatter.js";
 import { parsePlaybookBody } from "./playbook.js";
+import { unenforcedDenies } from "./session/adapters.js";
 import { readSourceState, sourceFiles } from "./sources.js";
 import type { Diagnostic, Resource, ResourceType, Scope } from "./types.js";
 
@@ -214,6 +215,12 @@ export class Registry {
     for (const a of this.list("agent")) {
       for (const s of (a.frontmatter.skills as string[] | undefined) ?? []) {
         if (!has("skill", s)) this.diagnostics.push({ path: a.path, severity: "warning", message: `skill "${s}" không tồn tại` });
+      }
+      // §7.4: a `deny` the CLI cannot enforce must be visible, not silently ignored.
+      const fm = a.frontmatter as { runtime?: { cli?: string }; permissions?: Record<string, string> };
+      const cli = fm.runtime?.cli ?? "claude-code";
+      for (const k of unenforcedDenies(cli, fm.permissions)) {
+        this.diagnostics.push({ path: a.path, severity: "warning", message: `permissions.${k}: deny không được CLI "${cli}" thực thi; agent vẫn có thể dùng quyền này` });
       }
     }
     for (const p of this.list("playbook")) {

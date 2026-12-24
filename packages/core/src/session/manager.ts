@@ -3,12 +3,13 @@
  * state updates from CLI hooks, review diff, and finishing (merge / PR / discard).
  */
 import { execFileSync, spawn } from "node:child_process";
+import { rmSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { AgentFrontmatter } from "@smart-ide/schemas";
 import { Registry, type RegistryOptions } from "../registry.js";
 import type { SessionEvent } from "../runtime.js";
 import { getAdapter, type AdapterContext, type AgentDef, type LaunchCommand } from "./adapters.js";
-import { changedFiles, commitAll, createWorktree, diff, git, removeWorktree, repoInfo, worktreePath, type ChangedFile } from "./git.js";
+import { changedFiles, commitAll, createWorktree, diff, git, GitError, removeWorktree, repoInfo, tryGit, worktreePath, type ChangedFile } from "./git.js";
 import { newSessionId, SessionStore, smartHome, type SessionMode, type SessionRecord, type SessionState } from "./store.js";
 
 export interface CreateSessionOptions {
@@ -84,6 +85,7 @@ export class SessionManager {
       runId: o.runId, step: o.step,
     };
 
+    let created: { repoRoot: string; path: string; branch: string } | undefined;
     const owner = o.shareWorktreeOf ? this.store.get(o.shareWorktreeOf) : undefined;
     if (o.shareWorktreeOf && !owner) throw new Error(`Không có session "${o.shareWorktreeOf}".`);
     if (owner && owner.isolation === "worktree") {
@@ -98,12 +100,27 @@ export class SessionManager {
       s.branch = `smart/${id}`;
       s.cwd = worktreePath(smartHome(), repo.root, id);
       createWorktree(repo.root, s.cwd, s.branch, repo.head);
-      for (const cmd of this.reg().config.worktree?.setup ?? []) {
-        execFileSync("/bin/sh", ["-c", cmd], { cwd: s.cwd, stdio: "ignore" });
-      }
+      created = { repoRoot: repo.root, path: s.cwd, branch: s.branch };
     }
-    adapter.prepare(this.context(s));
-    return this.store.save(s);
+    try {
+      if (created) {
+        for (const cmd of this.reg().config.worktree?.setup ?? []) {
+          try {
+            execFileSync("/bin/sh", ["-c", cmd], { cwd: s.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+          } catch (e) {
+            const err = e as { stderr?: string; status?: number | null };
+            throw new Error(`worktree.setup lỗi ở lệnh \`${cmd}\`: ${String(err.stderr ?? "").trim().slice(-2000) || `exit ${err.status ?? "?"}`}`);
+          }
+        }
+      }
+      adapter.prepare(this.context(s));
+      return this.store.save(s);
+    } catch (e) {
+      // Nothing refers to this session yet: do not leave an orphan worktree, branch or run dir behind.
+      if (created) removeWorktree(created.repoRoot, created.path, { deleteBranch: created.branch });
+      rmSync(this.store.runDir(id), { recursive: true, force: true });
+      throw e;
+    }
   }
 
   /** First prompt as sent by smartd: CLIs without a prompt hook get the auto-inject block prepended. */
@@ -227,7 +244,16 @@ export class SessionManager {
       if (s.baseBranch && repo.branch !== s.baseBranch) {
         throw new Error(`Repo gốc đang ở nhánh "${repo.branch ?? "(detached)"}", cần chuyển về "${s.baseBranch}" trước khi merge.`);
       }
-      git(s.repoRoot, ["merge", "--no-ff", "-m", `Merge ${s.branch}: ${s.title}`, s.branch]);
+      try {
+        git(s.repoRoot, ["merge", "--no-ff", "-m", `Merge ${s.branch}: ${s.title}`, s.branch]);
+      } catch (e) {
+        // Never leave the user's checkout half-merged. The session keeps its worktree and
+        // branch (already committed above), so it can be fixed and finished again, or sent as a PR.
+        const conflicts = (tryGit(s.repoRoot, ["diff", "--name-only", "--diff-filter=U"]) ?? "").split("\n").filter(Boolean);
+        if (tryGit(s.repoRoot, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])) tryGit(s.repoRoot, ["merge", "--abort"]);
+        if (conflicts.length) throw new Error(`Merge ${s.branch} vào ${s.baseBranch ?? repo.branch ?? "nhánh gốc"} bị xung đột ở: ${conflicts.join(", ")}. Đã hủy merge; repo gốc không thay đổi, session vẫn còn để sửa.`);
+        throw new Error(`Không merge được ${s.branch}: ${e instanceof GitError ? e.stderr.trim() || e.message : (e as Error).message}. Repo gốc không thay đổi, session vẫn còn.`);
+      }
       removeWorktree(s.repoRoot, s.cwd);
       return this.store.update(s.id, { state: "done", outcome: "merged" });
     }
