@@ -621,6 +621,11 @@ describe("review priority 3", () => {
     expect(sessionOf()).toBe(a.id);
     expect(() => mgr.terminalCommand(b)).toThrow(new RegExp(`Session ${a.id} \\(antigravity\\) đang chạy trong cùng thư mục`));
     expect(sessionOf()).toBe(a.id); // b did not touch a's files
+    // Creating a third one is refused up front and leaves no session record.
+    const count = mgr.store.list().length;
+    expect(() => mgr.create({ agent: "analyst", cli: "antigravity", isolation: "none", prompt: "ba" })).toThrow(/đang chạy trong cùng thư mục/);
+    expect(mgr.store.list()).toHaveLength(count);
+    expect(sessionOf()).toBe(a.id);
 
     mgr.notify(a.id, "idle");
     mgr.terminalCommand(b); // a's turn ended: b may launch, and the files now describe b
