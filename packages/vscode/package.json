@@ -45,6 +45,17 @@
         { "command": "smart.requestChanges", "when": "view == smart.work && viewItem =~ /worktree/", "group": "1_review" }
       ]
     },
+    "themes": [
+      { "label": "Smart IDE Dark", "uiTheme": "vs-dark", "path": "./themes/smart-ide-dark-color-theme.json" },
+      { "label": "Smart IDE Light", "uiTheme": "vs", "path": "./themes/smart-ide-light-color-theme.json" }
+    ],
+    "colors": [
+      { "id": "smartIde.sessionWaiting", "description": "Session đang chờ bạn (xin phép, hỏi lại).", "defaults": { "dark": "#F2B544", "light": "#855600", "highContrast": "#F2B544", "highContrastLight": "#855600" } },
+      { "id": "smartIde.sessionRunning", "description": "Session đang chạy.", "defaults": { "dark": "#74B9FF", "light": "#0B5CAD", "highContrast": "#74B9FF", "highContrastLight": "#0B5CAD" } },
+      { "id": "smartIde.sessionIdle", "description": "Session rảnh hoặc đã dừng.", "defaults": { "dark": "#A3B4C3", "light": "#4D6074", "highContrast": "#FFFFFF", "highContrastLight": "#16202B" } },
+      { "id": "smartIde.sessionReview", "description": "Session đã xong lượt, có thay đổi cần review.", "defaults": { "dark": "#62D2A8", "light": "#0C6B4A", "highContrast": "#62D2A8", "highContrastLight": "#0C6B4A" } },
+      { "id": "smartIde.sessionFailed", "description": "Session lỗi.", "defaults": { "dark": "#FF9486", "light": "#B3261E", "highContrast": "#FF9486", "highContrastLight": "#B3261E" } }
+    ],
     "configuration": {
       "title": "Smart IDE",
       "properties": {

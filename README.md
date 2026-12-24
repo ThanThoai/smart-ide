@@ -96,6 +96,8 @@ code --extensionDevelopmentPath=$PWD/packages/vscode /path/to/repo-with-.smart
 
 The extension looks for the CLI at `packages/server/dist/bin.js` next to it; set `smartIde.cliPath` if it is installed elsewhere. `smartIde.terminalLocation`: `editor` (G1, default) or `panel`.
 
+**Themes.** The extension ships two colour themes, *Smart IDE Dark* and *Smart IDE Light* (`packages/vscode/themes/`). Pick one with *Preferences: Color Theme*; in the fork, make it the default with `"workbench.colorTheme": "Smart IDE Dark"` in the product's default settings. The accent (turmeric) is reserved for what needs you: primary buttons, the active tab, and a session waiting for input, which also highlights the status bar item. Session states have one icon and one colour each (`smartIde.sessionWaiting`, `sessionRunning`, `sessionIdle`, `sessionReview`, `sessionFailed`); other themes get default values and can override them under `workbench.colorCustomizations`.
+
 ## Using with Claude Code
 
 Add the MCP server for a repo that has `.smart/` (absolute path to the build):

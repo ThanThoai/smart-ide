@@ -36,12 +36,16 @@ const messages: string[] = [];
 let root: string;
 
 const disposable = { dispose() {} };
+const statusItem: { text?: string; backgroundColor?: { id: string }; show(): void; dispose(): void } = { show() {}, dispose() {} };
 const fakeVscode = {
   EventEmitter,
   TreeItem: class {
     constructor(public label: string, public collapsibleState?: number) {}
   },
   ThemeIcon: class {
+    constructor(public id: string, public color?: { id: string }) {}
+  },
+  ThemeColor: class {
     constructor(public id: string) {}
   },
   MarkdownString: class {
@@ -66,7 +70,7 @@ const fakeVscode = {
   ProgressLocation: { Notification: 15 },
   window: {
     createOutputChannel: () => ({ appendLine: (l: string) => messages.push(l), dispose() {} }),
-    createStatusBarItem: () => ({ show() {}, dispose() {} }),
+    createStatusBarItem: () => statusItem,
     registerTreeDataProvider: (id: string, p: unknown) => (providers.set(id, p), disposable),
     createTerminal: (o: { name: string; pty: any }) => {
       terminals.push(o);
@@ -164,6 +168,20 @@ describe("vscode extension (fake API)", () => {
     expect(groups.map((g: { label: string }) => g.label)).toEqual(["Đang chạy"]);
     const item = work.getTreeItem(work.getChildren(groups[0])[0]);
     expect(item.contextValue).toContain("worktree");
+    // State look: one icon + theme colour per state, same on the group header and the row.
+    expect(item.iconPath).toMatchObject({ id: "circle-filled", color: { id: "smartIde.sessionRunning" } });
+    expect(work.getTreeItem(groups[0]).iconPath).toEqual(item.iconPath);
+    const look = (state: string) => work.getTreeItem({ kind: "session", s: { ...s, state } }).iconPath;
+    expect(look("blocked")).toMatchObject({ id: "bell-dot", color: { id: "smartIde.sessionWaiting" } });
+    expect(look("review")).toMatchObject({ id: "check", color: { id: "smartIde.sessionReview" } });
+    expect(look("failed")).toMatchObject({ id: "error", color: { id: "smartIde.sessionFailed" } });
+    expect(look("sleeping")).toMatchObject({ id: "circle-outline", color: { id: "smartIde.sessionIdle" } });
+    // The status bar is highlighted only while a session waits for the user.
+    expect(statusItem.backgroundColor).toBeUndefined();
+    work.onSessions([{ ...s, state: "blocked" }]);
+    expect(statusItem.backgroundColor).toEqual({ id: "statusBarItem.warningBackground" });
+    work.onSessions(work.sessions);
+    expect(statusItem.backgroundColor).toBeUndefined();
 
     await commands.get("smart.review")!({ kind: "session", s });
     const changes = executed.find((e) => e.id === "vscode.changes")!;

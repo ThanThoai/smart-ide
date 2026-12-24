@@ -40,12 +40,29 @@ interface ResourceItem {
   runtime?: { cli?: string; mode?: string } | null;
 }
 
-const GROUPS: { label: string; states: string[]; icon: string }[] = [
-  { label: "Chờ bạn", states: ["blocked"], icon: "bell-dot" },
-  { label: "Đang chạy", states: ["running"], icon: "loading~spin" },
-  { label: "Cần review", states: ["review"], icon: "diff" },
-  { label: "Rảnh", states: ["idle", "sleeping", "failed"], icon: "debug-pause" },
+const GROUPS: { label: string; states: string[] }[] = [
+  { label: "Chờ bạn", states: ["blocked"] },
+  { label: "Đang chạy", states: ["running"] },
+  { label: "Cần review", states: ["review"] },
+  { label: "Rảnh", states: ["idle", "sleeping", "failed"] },
 ];
+
+/**
+ * One icon and one colour per session state, the same in the tree, the group headers and the
+ * status bar. The shapes differ too, so a state never depends on colour alone. Colours are the
+ * `smartIde.session*` ids from package.json: the Smart IDE themes set them, other themes get the defaults.
+ */
+const STATE_LOOK: Record<string, { icon: string; color: string }> = {
+  blocked: { icon: "bell-dot", color: "smartIde.sessionWaiting" },
+  running: { icon: "circle-filled", color: "smartIde.sessionRunning" },
+  review: { icon: "check", color: "smartIde.sessionReview" },
+  failed: { icon: "error", color: "smartIde.sessionFailed" },
+};
+const IDLE_LOOK = { icon: "circle-outline", color: "smartIde.sessionIdle" };
+const stateIcon = (state: string) => {
+  const look = STATE_LOOK[state] ?? IDLE_LOOK;
+  return new vscode.ThemeIcon(look.icon, new vscode.ThemeColor(look.color));
+};
 
 let root: string | undefined;
 let out: vscode.OutputChannel;
@@ -82,7 +99,7 @@ function findRoot(): string | undefined {
 
 // ------------------------------------------------------------------ Work view
 
-type WorkNode = { kind: "group"; label: string; icon: string; items: Session[] } | { kind: "session"; s: Session };
+type WorkNode = { kind: "group"; label: string; state: string; items: Session[] } | { kind: "session"; s: Session };
 
 class WorkProvider implements vscode.TreeDataProvider<WorkNode> {
   private emitter = new vscode.EventEmitter<void>();
@@ -102,7 +119,7 @@ class WorkProvider implements vscode.TreeDataProvider<WorkNode> {
 
   getChildren(n?: WorkNode): WorkNode[] {
     if (!n) {
-      return GROUPS.map((g) => ({ kind: "group" as const, label: g.label, icon: g.icon, items: this.sessions.filter((s) => g.states.includes(s.state)) })).filter(
+      return GROUPS.map((g) => ({ kind: "group" as const, label: g.label, state: g.states[0]!, items: this.sessions.filter((s) => g.states.includes(s.state)) })).filter(
         (g) => g.items.length,
       );
     }
@@ -112,7 +129,7 @@ class WorkProvider implements vscode.TreeDataProvider<WorkNode> {
   getTreeItem(n: WorkNode): vscode.TreeItem {
     if (n.kind === "group") {
       const it = new vscode.TreeItem(`${n.label} (${n.items.length})`, vscode.TreeItemCollapsibleState.Expanded);
-      it.iconPath = new vscode.ThemeIcon(n.icon);
+      it.iconPath = stateIcon(n.state);
       return it;
     }
     const s = n.s;
@@ -125,7 +142,7 @@ class WorkProvider implements vscode.TreeDataProvider<WorkNode> {
         .join("\n\n"),
     );
     it.contextValue = ["session", s.mode === "terminal" ? "terminal" : "", s.isolation === "worktree" ? "worktree" : ""].join(" ");
-    it.iconPath = new vscode.ThemeIcon(s.cli === "codex" ? "hubot" : "sparkle");
+    it.iconPath = stateIcon(s.state);
     it.command =
       s.mode === "terminal"
         ? { command: "smart.openTerminal", title: "Mở terminal", arguments: [n] }
@@ -377,6 +394,8 @@ export function activate(ctx: vscode.ExtensionContext) {
     const rev = ss.filter((s) => s.state === "review").length;
     status.text = `$(terminal) ${ss.length}${waiting ? ` $(bell-dot) ${waiting}` : ""}${rev ? ` $(diff) ${rev}` : ""}`;
     status.tooltip = `Smart IDE: ${ss.length} session · ${waiting} chờ bạn · ${rev} cần review`;
+    // The one place the status bar raises its voice: a session is waiting for the user.
+    status.backgroundColor = waiting ? new vscode.ThemeColor("statusBarItem.warningBackground") : undefined;
     status.show();
   };
 
