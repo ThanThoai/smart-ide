@@ -50,6 +50,10 @@ smart done <session> [--merge|--pr|--discard]        # default: PR if there is a
 
 Each Claude Code session runs with: `--session-id` (for resume), `--mcp-config` pointing to `smart mcp --agent <id>`, `--settings` containing the hooks `UserPromptSubmit → smart context` (auto-inject) and `Stop`/`Notification → smart notify` (state), `--append-system-prompt` (the agent body) and `--allowedTools mcp__smart`. Codex gets the equivalents through `-c` (`mcp_servers.smart`, `developer_instructions`, `notify`); auto-inject is prepended to the first prompt because Codex has no per-turn hook.
 
+Agent `permissions` set to `deny` are passed to the CLI: Claude Code gets `--disallowedTools` (`edit_file` → Edit/Write/MultiEdit/NotebookEdit, `run_terminal` → Bash) and Codex gets `--sandbox read-only` for `edit_file`. A `deny` the chosen CLI cannot enforce (`run_terminal` on Codex, both on Antigravity and custom adapters) is reported as a warning by `smart validate`.
+
+If `smart done --merge` hits a conflict, the merge is aborted and the main checkout is left as it was; the session keeps its worktree and branch so you can fix it, or finish with `--pr`.
+
 **The first time Claude Code opens in a worktree**, it asks whether you trust the folder (the default is "No, exit"). Choose "Yes" in the terminal. Smart IDE never answers this dialog for you.
 
 Override CLI paths with `SMART_CLI_CLAUDE_CODE=/path/to/claude`, `SMART_CLI_CODEX=…`. Data directory: `SMART_HOME` (default `~/.smart`).

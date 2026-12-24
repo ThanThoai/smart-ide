@@ -35,6 +35,8 @@ export interface CliAdapter {
   /** Default executable; override with env `SMART_CLI_<ID>` (e.g. `SMART_CLI_CLAUDE_CODE`). */
   command: string;
   capabilities: BackendCapabilities;
+  /** `permissions` keys (§4.2) this adapter turns into CLI restrictions when set to `deny`. */
+  enforces: readonly string[];
   /** Called once when the session is created: pre-assign ids, write config files. */
   prepare(ctx: AdapterContext): void;
   /** Whether the first terminal prompt should carry the auto-inject block (no prompt hook). */
@@ -89,12 +91,27 @@ function smartShell(ctx: AdapterContext, args: string[]): string {
 }
 
 const editAllowed = (a: AgentDef) => a.permissions?.edit_file === "allow";
+const denied = (a: AgentDef, key: string) => a.permissions?.[key] === "deny";
+
+/** Permission keys a `deny` can be enforced for, per built-in CLI. Custom adapters enforce none. */
+export const ENFORCED_PERMISSIONS: Record<string, readonly string[]> = {
+  "claude-code": ["edit_file", "run_terminal"],
+  codex: ["edit_file"],
+  antigravity: [],
+};
+
+/** `deny` permissions of an agent that the given CLI cannot enforce (shown by `smart validate`, §7.4). */
+export function unenforcedDenies(cli: string, permissions: Record<string, string> | undefined): string[] {
+  const can = ENFORCED_PERMISSIONS[cli] ?? [];
+  return ["edit_file", "run_terminal"].filter((k) => permissions?.[k] === "deny" && !can.includes(k));
+}
 
 // ---------------------------------------------------------------- Claude Code
 
 export const claudeCode: CliAdapter = {
   id: "claude-code",
   command: "claude",
+  enforces: ENFORCED_PERMISSIONS["claude-code"]!,
   injectFirstPrompt: false,
   capabilities: {
     terminal: true,
@@ -150,6 +167,10 @@ function claudeArgs(ctx: AdapterContext, prompt: string | undefined, headless: b
   a.push("--settings", join(ctx.runDir, "claude-settings.json"));
   a.push("--append-system-prompt", systemPrompt(ctx));
   a.push("--allowedTools", "mcp__smart");
+  // `deny` removes the tools from the model's context; one comma-separated value so the
+  // variadic flag cannot swallow what follows.
+  const blocked = [...(denied(ctx.agent, "edit_file") ? CLAUDE_EDIT_TOOLS : []), ...(denied(ctx.agent, "run_terminal") ? ["Bash"] : [])];
+  if (blocked.length) a.push("--disallowedTools", blocked.join(","));
   if (editAllowed(ctx.agent)) a.push("--permission-mode", "acceptEdits");
   const model = s.model ?? ctx.agent.model?.name;
   if (model) a.push("--model", model);
@@ -157,7 +178,8 @@ function claudeArgs(ctx: AdapterContext, prompt: string | undefined, headless: b
   return a;
 }
 
-const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+const CLAUDE_EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
+const EDIT_TOOLS = new Set(CLAUDE_EDIT_TOOLS);
 
 /** Claude Code `--output-format stream-json --verbose`. */
 export function claudeStreamParser(): (line: string) => SessionEvent[] {
@@ -208,6 +230,7 @@ const toml = (v: string | string[]) => (Array.isArray(v) ? `[${v.map((x) => JSON
 export const codex: CliAdapter = {
   id: "codex",
   command: "codex",
+  enforces: ENFORCED_PERMISSIONS.codex!,
   injectFirstPrompt: true,
   capabilities: {
     terminal: true,
@@ -250,6 +273,7 @@ function codexOptions(ctx: AdapterContext): string[] {
     "-c", `notify=${toml([...ctx.smart, "notify", "--root", s.root, "--session", s.id, "--state", "idle"])}`,
   ];
   if (editAllowed(ctx.agent)) a.push("--sandbox", "workspace-write");
+  else if (denied(ctx.agent, "edit_file")) a.push("--sandbox", "read-only");
   const model = s.model ?? ctx.agent.model?.name;
   if (model) a.push("-m", model);
   return a;

@@ -202,16 +202,27 @@ export class PlaybookRunner {
         continue;
       }
       const max = (def.config.retry?.max ?? 0) + 1;
+      // Still `running` in the stored record: the process that ran this step died mid-step
+      // (crash, Ctrl-C). That attempt never finished, so it does not use up the retry budget.
+      if (step.state === "running") Object.assign(step, { state: "pending", attempts: Math.max(0, step.attempts - 1) });
       while (step.attempts < max) {
         step.attempts++;
         Object.assign(step, { state: "running", startedAt: new Date().toISOString(), error: undefined });
         run = this.save(run);
         opts.onStep?.(run, step);
-        const result = await this.runStep(run, pb, def, i, opts);
+        let result: Partial<StepRun>;
+        try {
+          result = await this.runStep(run, pb, def, i, opts);
+        } catch (e) {
+          result = { state: "failed", error: (e as Error).message };
+        }
         Object.assign(step, result, { endedAt: new Date().toISOString() });
         if (result.state !== "failed") break;
       }
-      if (step.state === "failed") {
+      // Only a step that actually completed may let the run move on.
+      const ended = step.state as StepState; // Object.assign above is invisible to narrowing
+      if (ended !== "done") {
+        if (ended !== "failed") Object.assign(step, { state: "failed", error: step.error ?? "bước chưa chạy xong" });
         run.state = "failed";
         run = this.save(run);
         opts.onStep?.(run, step);

@@ -5,6 +5,7 @@
  *
  * Protocol: newline-delimited JSON on `$SMART_HOME/smartd.sock`.
  *   request  {op:"ping"|"list"|"spawn"|"write"|"resize"|"kill"|"shutdown", ...} → one response line {ok, ...}
+ *   ("kill" answers after the process has exited)
  *   {op:"attach", id, cols, rows} turns the connection into a stream:
  *     server → {t:"out", d} (scrollback replayed first) | {t:"exit", code}
  *     client → {t:"in", d} | {t:"resize", cols, rows}
@@ -126,6 +127,13 @@ export class Daemon {
         else if (m.t === "resize" && attached.exited === undefined) attached.pty.resize(m.cols, m.rows);
         return;
       }
+      if (m.op === "kill") {
+        // Reply only once the process is gone, so `smart done` never commits or removes the
+        // worktree while the CLI can still write to it.
+        const t = this.terms.get(m.id);
+        void (t ? stopTerm(t) : Promise.resolve()).then(() => reply({ ok: true }));
+        return;
+      }
       try {
         const res = this.handle(m, sock);
         if (m.op === "attach") {
@@ -162,11 +170,6 @@ export class Daemon {
       case "resize":
         this.live(m.id).pty.resize(m.cols, m.rows);
         return {};
-      case "kill": {
-        const t = this.terms.get(m.id);
-        if (t) void stopTerm(t);
-        return {};
-      }
       case "attach": {
         const t = this.term(m.id);
         sock.write(JSON.stringify({ ok: true }) + "\n");
@@ -217,7 +220,9 @@ export class Daemon {
       try {
         const store = new SessionStore(t.root);
         const s = store.get(t.id);
-        if (s && s.state !== "done") store.update(t.id, { state: "sleeping" });
+        // Only a turn in flight is downgraded: `review`, `idle` and `failed` already say what the
+        // user has to do next, and must survive the CLI being closed.
+        if (s && (s.state === "running" || s.state === "blocked")) store.update(t.id, { state: "sleeping" });
       } catch {
         /* record removed */
       }
@@ -236,7 +241,8 @@ function stopTerm(t: Term): Promise<void> {
       } catch {
         /* gone */
       }
-      res();
+      // Normally onExit resolves right after the SIGKILL; do not hang if it never fires.
+      setTimeout(res, 1000);
     }, 2000);
     t.pty.onExit(() => {
       clearTimeout(timer);

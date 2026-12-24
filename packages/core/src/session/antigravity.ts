@@ -54,6 +54,7 @@ const shq = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g,
 export const antigravity: CliAdapter = {
   id: "antigravity",
   command: "agy",
+  enforces: [],
   injectFirstPrompt: true,
   capabilities: {
     terminal: true,

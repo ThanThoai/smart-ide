@@ -99,6 +99,32 @@ describe("smart session commands + PTY daemon", () => {
     await smart("done", id, "--discard");
   }, 30000);
 
+  it("a stopped CLI keeps `review`; kill and done wait for the process to exit", async () => {
+    const { request } = await import("../src/daemon.js");
+    const sock = join(home, "smartd.sock");
+    const alive = async (id: string) => (await request<{ terms: { id: string; alive: boolean }[] }>({ op: "list" }, sock)).terms.find((t) => t.id === id)?.alive;
+    const created = JSON.parse(await smart("new", "--agent", "coder", "--json", "Phiên review"));
+    const id: string = created.id;
+    const state = async () => JSON.parse(await smart("ls", "--json")).find((s: { id: string }) => s.id === id).state;
+    await smart("send", id, "work");
+    await waitFor(() => existsSync(join(created.cwd, "typed.txt")));
+    await smart("notify", "--session", id, "--state", "idle");
+    expect(await state()).toBe("review");
+
+    // The kill request answers only after the process is gone, and the exit does not hide the pending review.
+    await request({ op: "kill", id }, sock);
+    expect(await alive(id)).toBe(false);
+    expect(await state()).toBe("review");
+
+    // `done` on a live terminal: the CLI is stopped before the worktree is removed.
+    await smart("start", id);
+    expect(await alive(id)).toBe(true);
+    const done = JSON.parse(await smart("done", id, "--discard", "--json"));
+    expect(done).toMatchObject({ state: "done", outcome: "discarded" });
+    expect(await alive(id)).toBe(false);
+    expect(existsSync(created.cwd)).toBe(false);
+  }, 30000);
+
   it("ls marks terminal sessions sleeping when smartd is gone", async () => {
     const created = JSON.parse(await smart("new", "--agent", "coder", "--json", "Phiên ba"));
     await run(process.execPath, [BIN, "daemon", "stop"], { env });
