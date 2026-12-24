@@ -29,6 +29,19 @@ CREATE INDEX IF NOT EXISTS links_src ON links(src_doc);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 `;
 
+/** Run `fn`, retrying for up to ~5s while another process holds the database lock. */
+function retryBusy<T>(fn: () => T): T {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return fn();
+    } catch (e) {
+      const code = String((e as { code?: string }).code ?? "");
+      if (!code.startsWith("SQLITE_BUSY") || attempt >= 100) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
+
 export interface SyncStats {
   added: number;
   updated: number;
@@ -43,11 +56,15 @@ export class IndexStore {
   constructor(readonly path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path);
-    this.db.pragma("journal_mode = WAL");
-    const v = this.tryMeta("schema_version");
-    if (v && v !== SCHEMA_VERSION) this.dropAll();
-    this.db.exec(DDL);
-    this.db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)").run(SCHEMA_VERSION);
+    // Several processes may open a brand-new index at the same moment (prompt hook, MCP servers,
+    // CLI). Switching to WAL needs an exclusive lock that SQLite does not wait for, so retry.
+    retryBusy(() => {
+      if (this.db.pragma("journal_mode", { simple: true }) !== "wal") this.db.pragma("journal_mode = WAL");
+      const v = this.tryMeta("schema_version");
+      if (v && v !== SCHEMA_VERSION) this.dropAll();
+      this.db.exec(DDL);
+      this.db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)").run(SCHEMA_VERSION);
+    });
   }
 
   close() {
@@ -134,7 +151,7 @@ export class IndexStore {
       }
     });
     // IMMEDIATE takes the write lock up front (waiting on the busy timeout) instead of failing on upgrade.
-    run.immediate();
+    retryBusy(() => run.immediate());
     return { stats, diagnostics };
   }
 

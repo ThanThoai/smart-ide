@@ -123,6 +123,21 @@ export class SessionManager {
     }
   }
 
+  /**
+   * For CLIs configured through files in the cwd (`writesIntoCwd`): make those files describe
+   * this session before it launches, and refuse to launch next to another session of the same
+   * CLI that is mid-turn in the same directory, since the two would overwrite each other's config.
+   */
+  private claimCwd(s: SessionRecord) {
+    const adapter = this.adapter(s.cli);
+    if (!adapter.writesIntoCwd) return;
+    const other = this.store.list().find((o) => o.id !== s.id && o.cli === s.cli && o.cwd === s.cwd && o.started && (o.state === "running" || o.state === "blocked"));
+    if (other) {
+      throw new Error(`Session ${other.id} (${s.cli}) đang chạy trong cùng thư mục ${s.cwd}; ${s.cli} cấu hình qua file trong thư mục đó nên hai session sẽ ghi đè nhau. Chờ nó xong, kết thúc nó (smart done ${other.id}), hoặc dùng --isolation worktree.`);
+    }
+    adapter.prepare(this.context(s));
+  }
+
   /** First prompt as sent by smartd: CLIs without a prompt hook get the auto-inject block prepended. */
   private firstPrompt(s: SessionRecord, prompt: string | undefined): string | undefined {
     if (!prompt || !this.adapter(s.cli).injectFirstPrompt || !this.opts.injector) return prompt;
@@ -132,6 +147,7 @@ export class SessionManager {
 
   /** Terminal command: first start, or resume when the CLI already ran. */
   terminalCommand(s: SessionRecord, prompt?: string): LaunchCommand {
+    this.claimCwd(s);
     const cmd = this.adapter(s.cli).terminal(this.context(s), s.started ? prompt : this.firstPrompt(s, prompt ?? s.prompt));
     this.store.update(s.id, { started: true, state: "running" });
     return cmd;
@@ -145,6 +161,7 @@ export class SessionManager {
   ): Promise<SessionRecord> {
     let s = this.store.get(id)!;
     const adapter = this.adapter(s.cli);
+    this.claimCwd(s);
     const cmd = adapter.headless(this.context(s), s.started ? prompt : this.firstPrompt(s, prompt)!);
     s = this.store.update(id, { started: true, state: "running" });
     const parse = adapter.parser();
@@ -230,6 +247,12 @@ export class SessionManager {
     const s = this.store.resolve(id);
     if (s.state === "done") throw new Error(`Session ${s.id} đã kết thúc.`);
     if (s.isolation !== "worktree" || !s.repoRoot || !s.branch || s.sharesWorktreeOf) {
+      // The cwd outlives the session (the workspace itself, or a worktree owned by another session).
+      try {
+        this.adapter(s.cli).cleanup?.(this.context(s));
+      } catch {
+        /* agent or adapter no longer defined: nothing to clean with */
+      }
       return this.store.update(s.id, { state: "done", outcome: how === "discard" ? "discarded" : undefined });
     }
     const message = opts.message ?? `${s.title}\n\nSmart IDE session ${s.id} (agent ${s.agent}, ${s.cli}).`;

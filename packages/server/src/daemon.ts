@@ -21,6 +21,19 @@ import { SessionStore, smartHome } from "@smart-ide/core";
 import type { IPty } from "node-pty";
 
 const SCROLLBACK = 512 * 1024;
+/** How long an exited terminal (and its scrollback) stays attachable before it is dropped. */
+const EXITED_TTL_MS = Number(process.env.SMART_TERM_TTL_MS) || 10 * 60 * 1000;
+/** Bump when the socket protocol changes. Part of the version a client compares with its own. */
+const PROTOCOL = 2;
+
+/** `<package version>/<protocol>`: a daemon left running across an upgrade reports a different value. */
+export const DAEMON_VERSION: string = (() => {
+  try {
+    return `${(createRequire(import.meta.url)("../package.json") as { version: string }).version}/${PROTOCOL}`;
+  } catch {
+    return `unknown/${PROTOCOL}`;
+  }
+})();
 
 /**
  * `$SMART_SOCKET`, else `$SMART_HOME/smartd.sock`. Unix socket paths are limited
@@ -94,10 +107,17 @@ export class Daemon {
       unlinkSync(this.sock);
     }
     this.server = createServer((sock) => this.onConnection(sock));
-    await new Promise<void>((res, rej) => {
-      this.server!.once("error", rej);
-      this.server!.listen(this.sock, () => res());
-    });
+    // Create the socket owner-only from the start: a chmod after listen() leaves a window in
+    // which another local user can connect (the path may be in the shared tmpdir) and spawn processes.
+    const umask = process.umask(0o077);
+    try {
+      await new Promise<void>((res, rej) => {
+        this.server!.once("error", rej);
+        this.server!.listen(this.sock, () => res());
+      });
+    } finally {
+      process.umask(umask);
+    }
     chmodSync(this.sock, 0o600);
   }
 
@@ -159,7 +179,7 @@ export class Daemon {
   private handle(m: any, sock: Socket): unknown {
     switch (m.op) {
       case "ping":
-        return { pid: process.pid };
+        return { pid: process.pid, version: DAEMON_VERSION };
       case "list":
         return { terms: [...this.terms.values()].map(info) };
       case "spawn":
@@ -216,6 +236,10 @@ export class Daemon {
       const line = JSON.stringify({ t: "exit", code: exitCode }) + "\n";
       for (const c of t.clients) c.write(line);
       t.clients.clear();
+      // Keep the scrollback for a late attach, then free it; a respawn replaces the entry itself.
+      setTimeout(() => {
+        if (this.terms.get(t.id) === t) this.terms.delete(t.id);
+      }, EXITED_TTL_MS).unref();
       // The CLI process ended; the session stays resumable unless it was finished.
       try {
         const store = new SessionStore(t.root);
@@ -269,19 +293,45 @@ export function ping(sock = socketPath()): Promise<boolean> {
   });
 }
 
-export function request<T = any>(op: Record<string, unknown>, sock = socketPath()): Promise<T> {
+/** One request, one reply. Fails after `timeoutMs` instead of hanging on a daemon that stopped answering. */
+export function request<T = any>(op: Record<string, unknown>, sock = socketPath(), timeoutMs = 10_000): Promise<T> {
   return new Promise((res, rej) => {
     const c = connect(sock);
     const rl = createInterface({ input: c });
-    c.once("error", rej);
+    const timer = setTimeout(() => {
+      c.destroy();
+      rej(new Error(`smartd không trả lời sau ${timeoutMs} ms (op ${String(op.op)}).`));
+    }, timeoutMs);
+    const fail = (e: Error) => {
+      clearTimeout(timer);
+      rej(e);
+    };
+    c.once("error", fail);
+    c.once("close", () => fail(new Error("smartd đóng kết nối trước khi trả lời.")));
     c.once("connect", () => c.write(JSON.stringify(op) + "\n"));
     rl.once("line", (line) => {
+      clearTimeout(timer);
       c.end();
-      const m = JSON.parse(line);
+      let m: any;
+      try {
+        m = JSON.parse(line);
+      } catch {
+        return rej(new Error("smartd trả lời không hợp lệ."));
+      }
       if (m.ok) res(m as T);
       else rej(new Error(m.error));
     });
   });
+}
+
+/** Version of the running daemon; undefined when none is running, "" for one too old to report it. */
+export async function daemonVersion(sock = socketPath()): Promise<string | undefined> {
+  if (!(await ping(sock))) return undefined;
+  try {
+    return (await request<{ version?: string }>({ op: "ping" }, sock, 2000)).version ?? "";
+  } catch {
+    return "";
+  }
 }
 
 export interface Attachment {
@@ -306,9 +356,21 @@ export function attach(id: string, size: { cols: number; rows: number }, sock = 
     c.on("close", () => resolveExit(undefined));
     c.once("connect", () => c.write(JSON.stringify({ op: "attach", id, ...size }) + "\n"));
     rl.on("line", (line) => {
-      const m = JSON.parse(line);
+      let m: any;
+      try {
+        m = JSON.parse(line);
+      } catch {
+        if (!ready) {
+          c.destroy();
+          rej(new Error("smartd trả lời không hợp lệ."));
+        }
+        return; // one corrupt frame must not take the attached terminal down
+      }
       if (!ready) {
-        if (!m.ok) return rej(new Error(m.error));
+        if (!m.ok) {
+          c.end(); // a refused attach must not leave the connection open
+          return rej(new Error(m.error));
+        }
         ready = true;
         return res({
           write: (d) => c.writable && c.write(JSON.stringify({ t: "in", d }) + "\n"),

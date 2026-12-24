@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import picomatch from "picomatch";
 import type { SourceCollection } from "@smart-ide/schemas";
+import { walkFiles } from "./docs.js";
 import { git } from "./session/git.js";
 
 export interface SourceRepo {
@@ -91,14 +92,10 @@ export interface SourceFile {
   origin: string;
 }
 
+const SKIP = new Set([".git", "node_modules"]);
+
 function walk(dir: string, base: string, out: string[]) {
-  if (!existsSync(dir)) return;
-  for (const n of readdirSync(dir)) {
-    if (n === ".git" || n === "node_modules") continue;
-    const p = join(dir, n);
-    if (statSync(p).isDirectory()) walk(p, base, out);
-    else out.push(relative(base, p).split(sep).join("/"));
-  }
+  walkFiles(dir, SKIP, (p) => out.push(relative(base, p).split(sep).join("/")));
 }
 
 /** Markdown files that a git (synced) or path source contributes. */

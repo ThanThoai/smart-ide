@@ -17,7 +17,7 @@ import { agentEvalCommand, WORKFLOW_COMMANDS, workflowCommand } from "./workflow
 
 const SESSION_COMMANDS = new Set(["new", "ls", "start", "attach", "send", "review", "done", "notify"]);
 
-const HELP = `smartd / smart — lõi Smart IDE (M3)
+const HELP = `smartd / smart — lõi Smart IDE
 
 Dùng: smart <lệnh> [tùy chọn]
 
@@ -37,7 +37,7 @@ Dùng: smart <lệnh> [tùy chọn]
 
 Session (§7.4, §7.5):
   new --agent <id> [prompt]         Tạo session + worktree, mở CLI trong terminal (Ctrl-\\ để tách)
-      --cli claude-code|codex  --headless  --isolation worktree|none  --model <m>
+      --cli claude-code|codex|antigravity|<cli_adapters>  --headless  --isolation worktree|none  --model <m>
       --title <t>  --no-attach  --json
   ls [--all] [--json]               Danh sách session theo trạng thái
   start <session>                   Bảo đảm session có terminal đang chạy (không gắn vào)

@@ -1,10 +1,16 @@
 # Smart IDE CI (docs/design.md §11): tests + retrieval eval on every push; agent evals with a real
 # Claude Code when the repository has an ANTHROPIC_API_KEY secret.
 name: ci
+# Branch pushes are covered by their pull request; without the filter every PR commit ran twice.
 on:
   push:
+    branches: [develop]
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -20,13 +26,17 @@ jobs:
       - run: corepack enable
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm test
+      - name: Generated JSON schemas are committed
+        run: git diff --exit-code -- packages/schemas/json
       - name: Retrieval eval (recall@5, MRR)
         run: node packages/server/dist/bin.js eval --root examples --no-user -k 5 --min-recall 0.9 --min-mrr 0.8
       - name: Validate example workspace
         run: node packages/server/dist/bin.js validate --root examples --no-user
 
+  # Real model calls cost money: only for develop and manual runs, not for every PR commit.
   agent-evals:
     needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     env:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

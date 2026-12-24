@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -472,8 +472,8 @@ describe("review priority 2: hardening", () => {
     for (let i = 0; i < 60; i++) writeFileSync(join(root, `.smart/knowledge/doc-${i}.md`), `---\ntitle: Doc ${i}\ntags: [t]\n---\n## Mục\nNội dung số ${i} về redis.\n`);
     const script = `const [core, root] = process.argv.slice(1); const { SmartWorkspace } = await import(core);
       const ws = SmartWorkspace.open(root, { userDir: null }); console.log(ws.store.counts().knowledge); ws.close();`;
-    const outs = await Promise.all(Array.from({ length: 6 }, () => node(script, root)));
-    expect(outs.map((o) => o.stdout.trim())).toEqual(Array(6).fill("60"));
+    const outs = await Promise.all(Array.from({ length: 12 }, () => node(script, root)));
+    expect(outs.map((o) => o.stdout.trim())).toEqual(Array(12).fill("60"));
   }, 30000);
 
   it("retrieval: filters are applied before the candidate cut-off; retrieval.k and rrf_k come from config", () => {
@@ -561,5 +561,130 @@ describe("review priority 2: hardening", () => {
     expect(vulns.filter((v) => v.partial)).toHaveLength(60 - OSV_MAX_DETAILS);
     expect(vulns[0]).toMatchObject({ summary: "s" });
     expect(vulns[0]!.partial).toBeUndefined();
+  });
+});
+
+describe("review priority 3", () => {
+  it("playbook inputs: frontmatter defaults are applied; unresolvable {{…}} references are validate warnings", async () => {
+    const root = exampleRepo();
+    writeFileSync(
+      join(root, ".smart/playbooks/dflt.md"),
+      "---\nid: dflt\ndescription: d\ninputs:\n  ticket: { required: true }\n  lang: { default: vi }\n  depth: { type: number, default: 2 }\n---\nNgôn ngữ {{inputs.lang}}, {{inputs.typo}}.\n\n" +
+        "## first\n```yaml\nagent: analyst\nwhen: \"{{steps.second.summary}}\"\n```\nTicket {{inputs.ticket}} sâu {{inputs.depth}} {{env.HOME}}.\n\n## second\n```yaml\nagent: analyst\n```\nDựa trên {{steps.first.text}} và {{steps.ghost.x}}.\n",
+    );
+    const { runner } = runnerFor(root);
+    expect(() => runner.start("dflt", {})).toThrow(/Thiếu input "ticket"/);
+    expect(runner.start("dflt", { ticket: "T-1" }).inputs).toEqual({ ticket: "T-1", lang: "vi", depth: 2 });
+    expect(runner.start("dflt", { ticket: "T-1", lang: "en" }).inputs).toMatchObject({ lang: "en" });
+
+    const warn = new Registry(root, { userDir: null }).load().diagnostics.filter((d) => /sẽ luôn rỗng/.test(d.message));
+    expect(warn.every((d) => d.severity === "warning" && d.path.endsWith("dflt.md"))).toBe(true);
+    expect(warn.map((d) => d.message).sort()).toEqual([
+      'bước "first": {{env.HOME}} sẽ luôn rỗng (chỉ hỗ trợ inputs.* và steps.*)',
+      'bước "first": {{steps.second.summary}} sẽ luôn rỗng (không có bước nào trước đó mang id này)',
+      'bước "second": {{steps.ghost.x}} sẽ luôn rỗng (không có bước nào trước đó mang id này)',
+      "phần chung: {{inputs.typo}} sẽ luôn rỗng (input chưa khai báo)",
+    ]);
+    // The shipped example playbook is clean.
+    expect(new Registry(exampleRepo(), { userDir: null }).load().diagnostics.filter((d) => /sẽ luôn rỗng/.test(d.message))).toEqual([]);
+  });
+
+  it("docs and sources survive dangling symlinks and symlink loops", () => {
+    const root = exampleRepo();
+    symlinkSync(join(root, "does-not-exist"), join(root, "docs/design/dangling.md"));
+    symlinkSync(join(root, "docs"), join(root, "docs/design/loop"));
+    symlinkSync(join(root, "docs/design/auth.md"), join(root, "docs/design/alias.md"));
+    const rels = listDesignDocs(root, new Registry(root, { userDir: null }).load().config.design_docs?.types).map((d) => d.rel);
+    expect(rels).toEqual(expect.arrayContaining(["docs/design/auth.md", "docs/design/alias.md", "docs/diagrams/login.mmd"]));
+    expect(rels.filter((r) => r.includes("loop") || r.includes("dangling"))).toEqual([]);
+
+    const kb = mkdtempSync(join(tmpdir(), "smart-pathsrc-"));
+    writeFileSync(join(kb, "a.md"), "# A\nnội dung\n");
+    symlinkSync(join(kb, "gone.md"), join(kb, "dangling.md"));
+    symlinkSync(kb, join(kb, "self"));
+    writeFileSync(join(root, ".smart/config.yaml"), `sources:\n  local:\n    type: path\n    trust: team\n    path: ${kb}\n`);
+    const reg = new Registry(root, { userDir: null }).load();
+    expect(reg.list("knowledge").filter((r) => r.source === "local").map((r) => r.id)).toEqual(["local/a"]);
+  });
+
+  it("antigravity in a shared directory: refuses a concurrent session, re-prepares on launch, cleans up on finish", () => {
+    const root = exampleRepo();
+    mkdirSync(join(root, ".agents"));
+    writeFileSync(join(root, ".agents/mcp_config.json"), JSON.stringify({ mcpServers: { mine: { command: "x" } } }));
+    const mgr = new SessionManager(root, { userDir: null, smart: SMART });
+    const a = mgr.create({ agent: "analyst", cli: "antigravity", isolation: "none", prompt: "một" });
+    const b = mgr.create({ agent: "analyst", cli: "antigravity", isolation: "none", prompt: "hai" });
+    const mcp = () => JSON.parse(readFileSync(join(root, ".agents/mcp_config.json"), "utf8")).mcpServers;
+    const sessionOf = () => mcp().smart.args[mcp().smart.args.indexOf("--session") + 1];
+
+    mgr.terminalCommand(a); // a is now mid-turn in this directory
+    expect(sessionOf()).toBe(a.id);
+    expect(() => mgr.terminalCommand(b)).toThrow(new RegExp(`Session ${a.id} \\(antigravity\\) đang chạy trong cùng thư mục`));
+    expect(sessionOf()).toBe(a.id); // b did not touch a's files
+
+    mgr.notify(a.id, "idle");
+    mgr.terminalCommand(b); // a's turn ended: b may launch, and the files now describe b
+    expect(sessionOf()).toBe(b.id);
+    expect(readFileSync(join(root, ".agents/rules/smart-ide.md"), "utf8")).toContain(`session ${b.id},`);
+
+    mgr.finish(a.id, "merge"); // not the owner of the files any more: nothing removed
+    expect(sessionOf()).toBe(b.id);
+    mgr.finish(b.id, "merge");
+    expect(mcp()).toEqual({ mine: { command: "x" } }); // the user's own entry stays
+    expect(existsSync(join(root, ".agents/hooks.json"))).toBe(false);
+    expect(existsSync(join(root, ".agents/rules/smart-ide.md"))).toBe(false);
+    // Other CLIs pass everything on the command line and are not restricted.
+    const c1 = mgr.create({ agent: "analyst", isolation: "none", prompt: "x" });
+    const c2 = mgr.create({ agent: "analyst", isolation: "none", prompt: "y" });
+    mgr.terminalCommand(c1);
+    expect(() => mgr.terminalCommand(c2)).not.toThrow();
+  });
+
+  it("registry: unchanged files are served from the cache on reload; edits and their diagnostics are picked up", () => {
+    const root = exampleRepo();
+    const file = join(root, ".smart/knowledge/conventions/redis.md");
+    const bad = join(root, ".smart/agents/broken.md");
+    writeFileSync(bad, "---\nid: broken\n---\nthiếu description\n");
+    const reg = new Registry(root, { userDir: null }).load();
+    const before = reg.get("knowledge", "conventions/redis")!;
+    const errors = () => reg.diagnostics.filter((d) => d.path === bad).map((d) => d.message);
+    expect(errors()).toHaveLength(1);
+
+    if (process.getuid?.() !== 0) {
+      chmodSync(file, 0o000); // unreadable: a reload can only succeed without reading it
+      try {
+        reg.load();
+        expect(reg.get("knowledge", "conventions/redis")).toEqual(before);
+      } finally {
+        chmodSync(file, 0o644);
+      }
+    }
+    reg.load();
+    expect(errors()).toHaveLength(1); // cached diagnostics are reported again, once
+
+    // Callers that adjust a loaded resource never change the cached copy.
+    reg.get("knowledge", "conventions/redis")!.tags.push("mutated");
+    reg.load();
+    expect(reg.get("knowledge", "conventions/redis")!.tags).toEqual(before.tags);
+
+    writeFileSync(file, readFileSync(file, "utf8") + "\n## Mới\nNội dung vừa thêm.\n");
+    writeFileSync(bad, "---\nid: broken\ndescription: đã sửa\n---\nok\n");
+    reg.load();
+    expect(reg.get("knowledge", "conventions/redis")!.body).toContain("Nội dung vừa thêm.");
+    expect(errors()).toEqual([]);
+    expect(reg.get("agent", "broken")).toBeDefined();
+  });
+
+  it("validate notes fields that are accepted but not used yet", () => {
+    const root = exampleRepo();
+    writeFileSync(join(root, ".smart/agents/extra.md"), "---\nid: extra\ndescription: d\ntools: [read_file]\ntemperature: 0.2\nmodel: { name: m, fallback: [n] }\n---\nx\n");
+    writeFileSync(join(root, ".smart/config.yaml"), "embedding: { provider: local }\ndesign_docs: { as_source: design-docs }\ncli_adapters:\n  oc: { command: [oc, \"{prompt}\"], idle_pattern: \"^> $\" }\n");
+    const infos = new Registry(root, { userDir: null }).load().diagnostics.filter((d) => /hiện chưa có tác dụng/.test(d.message));
+    expect(infos.every((d) => d.severity === "info")).toBe(true);
+    const of = (suffix: string) => infos.filter((d) => d.path.endsWith(suffix)).map((d) => d.message.split(":")[0]).sort();
+    expect(of("agents/extra.md")).toEqual(["model.fallback", "temperature", "tools"]);
+    expect(of("config.yaml")).toEqual(["cli_adapters.oc.idle_pattern", "design_docs.as_source", "embedding"]);
+    expect(of("db-migration/SKILL.md")).toEqual(["requires_tools"]);
+    expect(of("agents/coder.md")).toEqual([]); // nothing unused there
   });
 });

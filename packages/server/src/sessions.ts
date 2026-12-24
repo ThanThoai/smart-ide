@@ -4,7 +4,8 @@ import { mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SessionManager, SmartWorkspace, smartHome, type FinishHow, type SessionEvent, type SessionRecord } from "@smart-ide/core";
-import { attach, Daemon, ping, request, socketPath, type TermInfo } from "./daemon.js";
+import { StringDecoder } from "node:string_decoder";
+import { attach, Daemon, DAEMON_VERSION, daemonVersion, ping, request, socketPath, type TermInfo } from "./daemon.js";
 
 export const BIN = fileURLToPath(new URL("./bin.js", import.meta.url));
 export const SMART_CMD = [process.execPath, BIN];
@@ -48,7 +49,19 @@ function manager(v: SessionCliValues, withInjector = false): { mgr: SessionManag
 }
 
 export async function ensureDaemon(): Promise<void> {
-  if (await ping()) return;
+  const running = await daemonVersion();
+  if (running !== undefined) {
+    if (running === DAEMON_VERSION) return;
+    // A daemon from before an upgrade. Replace it when that costs nothing; with live terminals,
+    // keep it (stopping it would kill the agents) and say how to switch.
+    const { terms } = await request<{ terms: TermInfo[] }>({ op: "list" });
+    if (terms.some((t) => t.alive)) {
+      process.stderr.write(`[smart] smartd đang chạy là bản cũ (${running || "không rõ"}, CLI là ${DAEMON_VERSION}) và còn terminal đang chạy. Khi xong việc: smart daemon stop.\n`);
+      return;
+    }
+    await request({ op: "shutdown" }).catch(() => {});
+    for (let i = 0; i < 30 && (await ping()); i++) await new Promise((r) => setTimeout(r, 100));
+  }
   const home = smartHome();
   mkdirSync(home, { recursive: true });
   const log = openSync(join(home, "smartd.log"), "a");
@@ -85,13 +98,16 @@ async function attachTty(id: string): Promise<number> {
   if (raw) stdin.setRawMode(true);
   stdin.resume();
   let detached = false;
+  // Chunks can end in the middle of a multi-byte character (pasted Vietnamese text, emoji).
+  const decoder = new StringDecoder("utf8");
   const onInput = (buf: Buffer) => {
     if (buf.includes(0x1c)) {
       detached = true;
       a.close();
       return;
     }
-    a.write(buf.toString("utf8"));
+    const text = decoder.write(buf);
+    if (text) a.write(text);
   };
   const onResize = () => a.resize(process.stdout.columns, process.stdout.rows);
   stdin.on("data", onInput);
@@ -278,9 +294,9 @@ export async function sessionCommand(cmd: string, rest: string[], v: SessionCliV
         return 0;
       }
       if (sub === "status") {
-        const up = await ping();
-        console.log(up ? `smartd đang chạy (${socketPath()})` : "smartd không chạy");
-        return up ? 0 : 1;
+        const ver = await daemonVersion();
+        console.log(ver !== undefined ? `smartd đang chạy (${socketPath()}) · ${ver || "bản cũ"}${ver === DAEMON_VERSION ? "" : ` · CLI là ${DAEMON_VERSION}`}` : "smartd không chạy");
+        return ver !== undefined ? 0 : 1;
       }
       if (sub === "stop") {
         if (await ping()) await request({ op: "shutdown" });

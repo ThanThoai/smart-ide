@@ -34,6 +34,11 @@ export class Registry {
   readonly diagnostics: Diagnostic[] = [];
   config: SmartConfig = {};
   readonly roots: ScopeRoot[] = [];
+  /**
+   * Parsed files by path, reused while mtime and size are unchanged. A long-lived process (the MCP
+   * server reloads before tool calls) then only stats the files instead of reading and parsing all.
+   */
+  private readonly fileCache = new Map<string, { mtimeMs: number; size: number; resource: Resource | undefined; diagnostics: Diagnostic[] }>();
 
   constructor(
     readonly workspaceRoot: string,
@@ -159,6 +164,21 @@ export class Registry {
   }
 
   private loadFile(type: ResourceType, root: ScopeRoot, path: string, defaultId: string): Resource | undefined {
+    const st = statSync(path);
+    const key = [type, root.scope, root.source, defaultId, path].join("\0");
+    const hit = this.fileCache.get(key);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+      this.diagnostics.push(...hit.diagnostics);
+      // A copy: callers adjust tags/frontmatter/fullId of sourced documents.
+      return hit.resource && { ...hit.resource, tags: [...hit.resource.tags] };
+    }
+    const from = this.diagnostics.length;
+    const resource = this.parseFile(type, root, path, defaultId, st.mtimeMs);
+    this.fileCache.set(key, { mtimeMs: st.mtimeMs, size: st.size, resource: resource && { ...resource, tags: [...resource.tags] }, diagnostics: this.diagnostics.slice(from) });
+    return resource;
+  }
+
+  private parseFile(type: ResourceType, root: ScopeRoot, path: string, defaultId: string, mtime: number): Resource | undefined {
     const text = readFileSync(path, "utf8");
     const fm = parseFrontmatter(text);
     const diag = (message: string, severity: Diagnostic["severity"] = "error", line = 1) =>
@@ -205,8 +225,27 @@ export class Registry {
       frontmatter: data,
       body: fm.body,
       bodyStartLine: fm.bodyStartLine,
-      mtime: statSync(path).mtimeMs,
+      mtime,
     };
+  }
+
+  /**
+   * Fields the schema accepts (so files written for the design or for other tools validate) but
+   * that nothing reads yet. Saying so beats letting the author believe they have an effect.
+   */
+  private unusedFields() {
+    const note = (path: string, field: string) => this.diagnostics.push({ path, severity: "info", message: `${field}: được chấp nhận nhưng hiện chưa có tác dụng` });
+    for (const a of this.list("agent")) {
+      const fm = a.frontmatter as { tools?: unknown; temperature?: unknown; model?: { fallback?: unknown } };
+      if (fm.tools !== undefined) note(a.path, "tools");
+      if (fm.temperature !== undefined) note(a.path, "temperature");
+      if (fm.model?.fallback !== undefined) note(a.path, "model.fallback");
+    }
+    for (const s of this.list("skill")) if (s.frontmatter.requires_tools !== undefined) note(s.path, "requires_tools");
+    const cfg = join(this.smartDir, "config.yaml");
+    if (this.config.embedding !== undefined) note(cfg, "embedding");
+    if (this.config.design_docs?.as_source !== undefined) note(cfg, "design_docs.as_source");
+    for (const [name, a] of Object.entries(this.config.cli_adapters ?? {})) if (a.idle_pattern !== undefined) note(cfg, `cli_adapters.${name}.idle_pattern`);
   }
 
   /** References between resources: agent → skill, playbook step → agent/skill. */
@@ -223,8 +262,29 @@ export class Registry {
         this.diagnostics.push({ path: a.path, severity: "warning", message: `permissions.${k}: deny không được CLI "${cli}" thực thi; agent vẫn có thể dùng quyền này` });
       }
     }
+    this.unusedFields();
     for (const p of this.list("playbook")) {
-      for (const step of parsePlaybookBody(p.body, p.path, p.bodyStartLine).steps) {
+      const parsed = parsePlaybookBody(p.body, p.path, p.bodyStartLine);
+      // `{{inputs.x}}` / `{{steps.<id>.…}}` that can never resolve render as "" at run time (§8).
+      const inputs = new Set(Object.keys((p.frontmatter.inputs as Record<string, unknown> | undefined) ?? {}));
+      const earlier = new Set<string>();
+      const refs = (text: string, line: number | undefined, where: string) => {
+        for (const m of text.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)) {
+          const [ns, name] = m[1]!.split(".");
+          const bad =
+            ns === "inputs" ? !name || !inputs.has(name) : ns === "steps" ? !name || !earlier.has(name) : true;
+          if (bad) {
+            const why = ns === "inputs" ? "input chưa khai báo" : ns === "steps" ? "không có bước nào trước đó mang id này" : "chỉ hỗ trợ inputs.* và steps.*";
+            this.diagnostics.push({ path: p.path, line, severity: "warning", message: `${where}: {{${m[1]}}} sẽ luôn rỗng (${why})` });
+          }
+        }
+      };
+      refs(parsed.context, undefined, "phần chung");
+      for (const step of parsed.steps) {
+        refs(`${step.config.when ?? ""}\n${step.prompt}`, step.line, `bước "${step.id}"`);
+        earlier.add(step.id);
+      }
+      for (const step of parsed.steps) {
         if (!has("agent", step.config.agent)) {
           this.diagnostics.push({ path: p.path, line: step.line, severity: "warning", message: `bước "${step.id}": agent "${step.config.agent}" không tồn tại` });
         }

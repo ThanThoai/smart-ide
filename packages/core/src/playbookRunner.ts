@@ -140,7 +140,10 @@ export class PlaybookRunner {
 
   start(playbookId: string, inputs: Record<string, unknown>): RunRecord {
     const pb = this.loadPlaybook(playbookId);
+    inputs = { ...inputs };
     for (const [k, spec] of Object.entries(pb.frontmatter.inputs ?? {})) {
+      const dflt = (spec as { default?: unknown }).default;
+      if (inputs[k] === undefined && dflt !== undefined) inputs[k] = dflt;
       const required = (spec as { required?: boolean }).required;
       if (required && (inputs[k] === undefined || inputs[k] === "")) throw new Error(`Thiếu input "${k}" của playbook ${playbookId}.`);
     }

@@ -30,14 +30,34 @@ export interface DesignDoc {
 
 const SKIP = new Set(["node_modules", ".git", ".smart", "dist", "out", ".build"]);
 
-function walk(root: string, dir: string, out: string[]) {
-  for (const name of readdirSync(dir)) {
-    if (SKIP.has(name)) continue;
-    const p = join(dir, name);
-    const st = statSync(p);
-    if (st.isDirectory()) walk(root, p, out);
-    else out.push(relative(root, p).split(sep).join("/"));
+/**
+ * Regular files under `dir`. Directory symlinks are not followed (loops, trees outside the
+ * workspace); a symlink to a file counts as that file; a dangling one is skipped.
+ */
+export function walkFiles(dir: string, skip: ReadonlySet<string>, onFile: (path: string) => void) {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return; // unreadable directory
   }
+  for (const e of entries) {
+    if (skip.has(e.name)) continue;
+    const p = join(dir, e.name);
+    if (e.isDirectory()) walkFiles(p, skip, onFile);
+    else if (e.isFile()) onFile(p);
+    else if (e.isSymbolicLink()) {
+      try {
+        if (statSync(p).isFile()) onFile(p);
+      } catch {
+        /* dangling */
+      }
+    }
+  }
+}
+
+function walk(root: string, dir: string, out: string[]) {
+  walkFiles(dir, SKIP, (p) => out.push(relative(root, p).split(sep).join("/")));
 }
 
 export function listDesignDocs(root: string, types: Record<string, DesignDocType> = DEFAULT_DOC_TYPES): DesignDoc[] {

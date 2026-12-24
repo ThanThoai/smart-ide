@@ -156,6 +156,10 @@ describe("smart CLI for M4/M5", () => {
     expect(unknown.stderr).not.toMatch(/\n\s+at /); // a message, not a stack trace
     expect(await fail("doc", "ask", "docs/diagrams/login.mmd", "--agent", "architect", "--line", "x", "hỏi")).toMatchObject({ code: 1, stderr: expect.stringContaining("--line") });
 
+    const help = (await run(process.execPath, [BIN, "--help"], { env })).stdout;
+    expect(help).toContain("--cli claude-code|codex|antigravity|<cli_adapters>");
+    expect(help.split("\n")[0]).not.toMatch(/M\d/); // no stale milestone in the banner
+
     // One run waiting for approval: an id-less approve must not pick it.
     const started = JSON.parse((await run(process.execPath, [BIN, "playbook", "run", "feature-delivery", "--input", "ticket=T", "--json", "--root", root, "--no-user"], { env: { ...env, SMART_CLI_CLAUDE_CODE: join(repo, "packages/core/test/fixtures/fake-cli.mjs") } })).stdout.trim().split("\n").at(-1)!);
     expect(started.state).toBe("awaiting_approval");

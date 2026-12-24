@@ -11,7 +11,7 @@
  * - no prompt hook is documented that can add context, so the first prompt carries the
  *   auto-inject block (like Codex).
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { SessionEvent } from "../runtime.js";
 import { cliEnv, exe, mcpServer, systemPrompt, type AdapterContext, type CliAdapter } from "./adapters.js";
@@ -57,6 +57,33 @@ export const antigravity: CliAdapter = {
   enforces: [],
   injectFirstPrompt: true,
   promptOnResume: true,
+  writesIntoCwd: true,
+  cleanup(ctx) {
+    const cwd = ctx.session.cwd;
+    const id = ctx.session.id;
+    // Only entries that still belong to this session: a later session may have replaced them.
+    const drop = (rel: string, remove: (cur: Record<string, any>) => boolean) => {
+      const p = join(cwd, rel);
+      if (!existsSync(p)) return;
+      const cur = readJson(p);
+      if (!remove(cur)) return;
+      const empty = Object.keys(cur).every((k) => cur[k] && typeof cur[k] === "object" && !Object.keys(cur[k]).length);
+      if (empty) rmSync(p, { force: true });
+      else writeFileSync(p, JSON.stringify(cur, null, 2) + "\n");
+    };
+    drop(MCP, (cur) => {
+      if (!(cur.mcpServers?.smart?.args as string[] | undefined)?.includes(id)) return false;
+      delete cur.mcpServers.smart;
+      return true;
+    });
+    drop(HOOKS, (cur) => {
+      if (!JSON.stringify(cur["smart-ide"] ?? "").includes(id)) return false;
+      delete cur["smart-ide"];
+      return true;
+    });
+    const rules = join(cwd, RULES);
+    if (existsSync(rules) && readFileSync(rules, "utf8").includes(`session ${id},`)) rmSync(rules, { force: true });
+  },
   capabilities: {
     terminal: true,
     headless: true,

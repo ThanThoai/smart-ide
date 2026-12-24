@@ -41,6 +41,14 @@ export interface CliAdapter {
   enforces: readonly string[];
   /** Called once when the session is created: pre-assign ids, write config files. */
   prepare(ctx: AdapterContext): void;
+  /**
+   * The CLI has no per-invocation flags for MCP/hooks/instructions, so `prepare` writes
+   * session-specific files into the session's cwd. Such sessions cannot run side by side in one
+   * directory; the manager re-runs `prepare` before every launch and `cleanup` when finishing.
+   */
+  writesIntoCwd?: boolean;
+  /** Remove what `prepare` wrote into a cwd that outlives the session (not called for removed worktrees). */
+  cleanup?(ctx: AdapterContext): void;
   /** Whether the first terminal prompt should carry the auto-inject block (no prompt hook). */
   injectFirstPrompt: boolean;
   /** Whether `terminal()` accepts a prompt when resuming, so a follow-up can start a stopped session. */

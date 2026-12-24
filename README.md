@@ -16,6 +16,8 @@ Not done yet: embeddings and the vector branch (§15.2), `run_playbook` / `deleg
 
 ## Running
 
+Node.js 22.13 or newer is required (`.nvmrc` pins 22: `nvm use`); the install refuses older versions.
+
 ```sh
 corepack pnpm install
 corepack pnpm build
@@ -60,6 +62,8 @@ By default agent CLIs inherit the whole environment. To limit it, list the varia
 session:
   env: { allow: ["ANTHROPIC_*", "OPENAI_API_KEY", "HTTPS_PROXY"] }
 ```
+
+Antigravity is configured through files in the working directory (`.agents/`), so two Antigravity sessions cannot be mid-turn in the same directory: the second is refused with a message, and the files are removed when the session finishes. Worktree sessions are not affected.
 
 **The first time Claude Code opens in a worktree**, it asks whether you trust the folder (the default is "No, exit"). Choose "Yes" in the terminal. Smart IDE never answers this dialog for you.
 
