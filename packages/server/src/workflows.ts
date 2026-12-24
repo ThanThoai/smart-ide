@@ -111,6 +111,7 @@ function eventPrinter(json: boolean | undefined) {
 
 export async function workflowCommand(cmd: string, rest: string[], v: WorkflowValues): Promise<number> {
   const ctx = context(v);
+  const docTypes = () => ctx.registry.config.design_docs?.types;
   try {
     switch (cmd) {
       case "playbook":
@@ -124,7 +125,7 @@ export async function workflowCommand(cmd: string, rest: string[], v: WorkflowVa
       case "doc":
         return await docCommand(ctx, rest, v);
       case "proposals": {
-        const list = new ProposalStore(v.root).list({ state: (v.state ?? "open") as "open", kind: v.kind as "doc" | undefined });
+        const list = new ProposalStore(v.root, { docTypes }).list({ state: (v.state ?? "open") as "open", kind: v.kind as "doc" | undefined });
         if (v.json) console.log(JSON.stringify(list, null, 2));
         else if (!list.length) console.log("Không có đề xuất.");
         else for (const p of list) console.log(`${p.id.padEnd(26)} ${p.kind.padEnd(9)} ${p.path}${p.agent ? `  · ${p.agent}` : ""}${p.rationale ? `  — ${p.rationale.slice(0, 60)}` : ""}`);
@@ -132,7 +133,7 @@ export async function workflowCommand(cmd: string, rest: string[], v: WorkflowVa
       }
       case "proposal": {
         const [sub, id] = rest;
-        const store = new ProposalStore(v.root);
+        const store = new ProposalStore(v.root, { docTypes });
         if (!id) throw new Error("Thiếu <id> đề xuất.");
         if (sub === "show") {
           const p = store.get(id);
@@ -161,6 +162,8 @@ export async function workflowCommand(cmd: string, rest: string[], v: WorkflowVa
 async function playbookCommand(ctx: ReturnType<typeof context>, rest: string[], v: WorkflowValues): Promise<number> {
   const [sub, arg] = rest;
   const { runner } = ctx;
+  // An empty id would prefix-match every run, and act on it when there is exactly one.
+  if (["show", "approve", "reject", "resume"].includes(sub ?? "") && !arg) throw new Error(`Thiếu <run>: smart playbook ${sub} <run>`);
   const advance = async (id: string, retryFailed = false) => {
     const r = await runner.advance(id, {
       retryFailed,
@@ -224,8 +227,15 @@ async function docCommand(ctx: ReturnType<typeof context>, rest: string[], v: Wo
     const question = q.join(" ").trim();
     if (!question) throw new Error("Thiếu câu hỏi.");
     if (!v.agent) throw new Error("Thiếu --agent <id>.");
-    const lineStart = Number(v.line ?? 1);
-    const anchor = anchorFor(source, lineStart, v.lineEnd ? Number(v.lineEnd) : lineStart);
+    const lineNo = (name: string, raw: string | undefined, dflt: number) => {
+      const n = raw === undefined ? dflt : Number(raw);
+      if (!Number.isInteger(n) || n < 1) throw new Error(`Giá trị không hợp lệ cho ${name}: "${raw}".`);
+      return n;
+    };
+    const lineStart = lineNo("--line", v.line, 1);
+    const lineEnd = lineNo("--line-end", v.lineEnd, lineStart);
+    if (lineEnd < lineStart) throw new Error("--line-end phải lớn hơn hoặc bằng --line.");
+    const anchor = anchorFor(source, lineStart, lineEnd);
     const prompt = askPrompt(rel, source, anchor, question);
     // Read-only question: headless, no worktree (§4.7).
     const s = ctx.mgr.create({ agent: v.agent, prompt, title: `Hỏi: ${rel}:${lineStart}`, cli: v.cli, model: v.model, mode: "headless", isolation: "none" });

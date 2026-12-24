@@ -37,7 +37,7 @@ export class SmartWorkspace {
   private constructor(readonly root: string, opts: WorkspaceOptions) {
     this.registry = new Registry(root, opts);
     this.store = new IndexStore(opts.dbPath ?? join(root, ".smart", ".index", "index.db"));
-    this.retriever = new Retriever(this.store);
+    this.retriever = new Retriever(this.store, undefined, () => this.registry.config.retrieval);
   }
 
   static open(root: string, opts: WorkspaceOptions = {}): SmartWorkspace {

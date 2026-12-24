@@ -64,7 +64,7 @@ export class SessionManager {
   }
 
   context(s: SessionRecord): AdapterContext {
-    return { session: s, agent: this.agent(s.agent), smart: this.opts.smart, runDir: this.store.runDir(s.id) };
+    return { session: s, agent: this.agent(s.agent), smart: this.opts.smart, runDir: this.store.runDir(s.id), envAllow: this.reg().config.session?.env?.allow };
   }
 
   create(o: CreateSessionOptions): SessionRecord {

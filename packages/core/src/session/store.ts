@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { slugify } from "../text.js";
@@ -72,12 +72,58 @@ export class SessionStore {
     return d;
   }
 
+  /** Write through a temp file unique to this writer, so concurrent writers never share one. */
+  private writeAtomic(p: string, data: string) {
+    const tmp = `${p}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+    writeFileSync(tmp, data);
+    renameSync(tmp, p);
+  }
+
+  /**
+   * Serialise read-modify-write on one session across processes (CLI, hooks, smartd, MCP servers)
+   * with a lock directory. Hooks must never fail or hang, so after 2s the update goes ahead
+   * unlocked, and a lock older than 10s (its owner died) is taken over.
+   */
+  private withLock<T>(id: string, fn: () => T): T {
+    mkdirSync(this.dir, { recursive: true });
+    const lock = join(this.dir, `${id}.lock`);
+    const deadline = Date.now() + 2000;
+    let held = false;
+    while (!held) {
+      try {
+        mkdirSync(lock);
+        held = true;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+        try {
+          if (Date.now() - statSync(lock).mtimeMs > 10_000) {
+            rmdirSync(lock);
+            continue;
+          }
+        } catch {
+          continue; // released between mkdir and stat
+        }
+        if (Date.now() > deadline) break;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      }
+    }
+    try {
+      return fn();
+    } finally {
+      if (held) {
+        try {
+          rmdirSync(lock);
+        } catch {
+          /* taken over as stale */
+        }
+      }
+    }
+  }
+
   save(rec: SessionRecord): SessionRecord {
     mkdirSync(this.dir, { recursive: true });
     rec.updatedAt = new Date().toISOString();
-    const p = join(this.dir, `${rec.id}.json`);
-    writeFileSync(p + ".tmp", JSON.stringify(rec, null, 2));
-    renameSync(p + ".tmp", p);
+    this.writeAtomic(join(this.dir, `${rec.id}.json`), JSON.stringify(rec, null, 2));
     return rec;
   }
 
@@ -89,6 +135,7 @@ export class SessionStore {
 
   /** Exact id, or a unique prefix. */
   resolve(idOrPrefix: string): SessionRecord {
+    if (!idOrPrefix) throw new Error("Thiếu id session.");
     const exact = this.get(idOrPrefix);
     if (exact) return exact;
     const hits = this.list().filter((s) => s.id.startsWith(idOrPrefix));
@@ -99,15 +146,18 @@ export class SessionStore {
   list(): SessionRecord[] {
     if (!existsSync(this.dir)) return [];
     return readdirSync(this.dir)
-      .filter((f) => f.endsWith(".json"))
+      // `<id>.outputs.json` (set_output) lives next to the records and is not one.
+      .filter((f) => f.endsWith(".json") && !f.endsWith(".outputs.json"))
       .map((f) => JSON.parse(readFileSync(join(this.dir, f), "utf8")) as SessionRecord)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   update(id: string, patch: Partial<SessionRecord>): SessionRecord {
-    const rec = this.get(id);
-    if (!rec) throw new Error(`Không có session "${id}".`);
-    return this.save({ ...rec, ...patch });
+    return this.withLock(id, () => {
+      const rec = this.get(id);
+      if (!rec) throw new Error(`Không có session "${id}".`);
+      return this.save({ ...rec, ...patch });
+    });
   }
 
   /** Outputs set by the agent through the MCP tool `set_output` (§8). */
@@ -122,12 +172,11 @@ export class SessionStore {
   }
 
   setOutput(id: string, key: string, value: unknown) {
-    mkdirSync(this.dir, { recursive: true });
-    const cur = this.outputs(id);
-    cur[key] = value;
-    const p = join(this.dir, `${id}.outputs.json`);
-    writeFileSync(p + ".tmp", JSON.stringify(cur, null, 2));
-    renameSync(p + ".tmp", p);
+    this.withLock(`${id}.outputs`, () => {
+      const cur = this.outputs(id);
+      cur[key] = value;
+      this.writeAtomic(join(this.dir, `${id}.outputs.json`), JSON.stringify(cur, null, 2));
+    });
   }
 
   appendEvent(id: string, ev: SessionEvent) {

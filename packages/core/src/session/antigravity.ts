@@ -56,6 +56,7 @@ export const antigravity: CliAdapter = {
   command: "agy",
   enforces: [],
   injectFirstPrompt: true,
+  promptOnResume: true,
   capabilities: {
     terminal: true,
     headless: true,
@@ -85,14 +86,14 @@ export const antigravity: CliAdapter = {
     if (s.started && s.nativeId) a.push("--conversation", s.nativeId);
     a.push(...common(ctx));
     if (prompt) a.push(prompt);
-    return { file: exe(this), args: a, cwd: s.cwd, env: cliEnv(s) };
+    return { file: exe(this), args: a, cwd: s.cwd, env: cliEnv(s, ctx.envAllow) };
   },
   headless(ctx, prompt) {
     const s = ctx.session;
     const a = ["-p", prompt, "--output-format", "stream-json"];
     if (s.started && s.nativeId) a.push("--conversation", s.nativeId);
     a.push(...common(ctx));
-    return { file: exe(this), args: a, cwd: s.cwd, env: cliEnv(s) };
+    return { file: exe(this), args: a, cwd: s.cwd, env: cliEnv(s, ctx.envAllow) };
   },
   parser: antigravityStreamParser,
 };

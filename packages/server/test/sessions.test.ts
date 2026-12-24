@@ -86,7 +86,7 @@ describe("smart session commands + PTY daemon", () => {
     expect(JSON.parse(await smart("ls", "--json"))).toEqual([]);
   }, 30000);
 
-  it("terminal exit → sleeping; attach-less resume via send restarts with --resume", async () => {
+  it("terminal exit → sleeping; send to a stopped session restarts it with --resume and the text as prompt", async () => {
     const created = JSON.parse(await smart("new", "--agent", "coder", "--json", "Phiên hai"));
     const id: string = created.id;
     await smart("send", id, "quit");
@@ -95,7 +95,8 @@ describe("smart session commands + PTY daemon", () => {
     const launches = () =>
       readFileSync(env.FAKE_LOG!, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.cwd === realpathSync(created.cwd));
     await waitFor(() => launches().length === 2);
-    expect(launches()[1].argv.slice(0, 2)).toEqual(["--resume", created.nativeId]);
+    // The follow-up is the prompt the CLI resumes with, not text pasted into a TUI that is still starting.
+    expect(launches()[1].argv.slice(0, 3)).toEqual(["again", "--resume", created.nativeId]);
     await smart("done", id, "--discard");
   }, 30000);
 

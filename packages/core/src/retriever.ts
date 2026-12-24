@@ -88,24 +88,34 @@ export class Retriever {
   constructor(
     private readonly store: IndexStore,
     private readonly vector?: VectorSearcher,
+    /** `retrieval` of config.yaml (§5); read per search so a config reload applies. */
+    private readonly config?: () => { k?: number; rrf_k?: number } | undefined,
   ) {}
 
   search(query: string, opts: SearchOptions = {}): SearchResult[] {
-    const k = opts.k ?? 6;
+    const cfg = this.config?.();
+    const k = opts.k ?? cfg?.k ?? 6;
+    const rrfK = cfg?.rrf_k ?? RRF_K;
     const lists: number[][] = [];
     const rows = new Map<number, Row>();
 
     const fts = toFtsQuery(query);
     if (fts) {
-      const ftsRows = this.store.db
+      const stmt = this.store.db
         .prepare(
           `SELECT c.rowid AS rowid, c.id AS chunk_id, c.doc_id, d.type, d.scope, d.source, d.title, c.heading_path, c.anchor,
                   c.text, d.status, d.path, c.start_line, c.end_line, d.tags, d.frontmatter, d.mtime
            FROM chunks_fts f JOIN chunks c ON c.rowid = f.rowid JOIN documents d ON d.id = c.doc_id
-           WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts, 1.0, 2.0, 2.0) LIMIT ?`,
-        )
-        .all(fts, CANDIDATES * 4) as Row[];
-      const kept = ftsRows.filter((r) => this.passes(r, opts)).slice(0, CANDIDATES);
+           WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts, 1.0, 2.0, 2.0)`,
+        );
+      // Walk the ranking until enough rows pass the filters. A fixed LIMIT before filtering would
+      // return nothing to an agent whose tags/sources only match rows ranked below the cut-off.
+      const kept: Row[] = [];
+      for (const r of stmt.iterate(fts) as IterableIterator<Row>) {
+        if (!this.passes(r, opts)) continue;
+        kept.push(r);
+        if (kept.length >= CANDIDATES) break;
+      }
       kept.forEach((r) => rows.set(r.rowid, r));
       lists.push(kept.map((r) => r.rowid));
     }
@@ -130,7 +140,7 @@ export class Retriever {
 
     // Reciprocal rank fusion.
     const fused = new Map<number, number>();
-    for (const list of lists) list.forEach((id, rank) => fused.set(id, (fused.get(id) ?? 0) + 1 / (RRF_K + rank + 1)));
+    for (const list of lists) list.forEach((id, rank) => fused.set(id, (fused.get(id) ?? 0) + 1 / (rrfK + rank + 1)));
 
     // Boosts (§6.1).
     const now = opts.now ?? Date.now();

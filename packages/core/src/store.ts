@@ -76,9 +76,7 @@ export class IndexStore {
   sync(resources: Resource[]): { stats: SyncStats; diagnostics: Diagnostic[] } {
     const stats: SyncStats = { added: 0, updated: 0, removed: 0, unchanged: 0, chunks: 0 };
     const diagnostics: Diagnostic[] = [];
-    const existing = new Map(
-      (this.db.prepare("SELECT id, content_hash FROM documents").all() as { id: string; content_hash: string }[]).map((r) => [r.id, r.content_hash]),
-    );
+    const selExisting = this.db.prepare("SELECT id, content_hash FROM documents");
     const del = this.deleter();
     const insDoc = this.db.prepare(
       `INSERT INTO documents(id, type, scope, source, path, title, tags, frontmatter, content_hash, mtime, status)
@@ -92,6 +90,9 @@ export class IndexStore {
     const insLink = this.db.prepare("INSERT INTO links(src_doc, dst_doc, kind) VALUES (?, ?, ?)");
 
     const run = this.db.transaction(() => {
+      // Read inside the write transaction: the prompt hook, every session's MCP server and the CLI
+      // sync the same file, and a snapshot taken earlier would make two of them insert the same row.
+      const existing = new Map((selExisting.all() as { id: string; content_hash: string }[]).map((r) => [r.id, r.content_hash]));
       const seen = new Set<string>();
       for (const r of resources) {
         seen.add(r.fullId);
@@ -132,7 +133,8 @@ export class IndexStore {
         }
       }
     });
-    run();
+    // IMMEDIATE takes the write lock up front (waiting on the busy timeout) instead of failing on upgrade.
+    run.immediate();
     return { stats, diagnostics };
   }
 

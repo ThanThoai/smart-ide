@@ -302,6 +302,18 @@
             "pr",
             "merge"
           ]
+        },
+        "env": {
+          "type": "object",
+          "properties": {
+            "allow": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": {}
         }
       },
       "additionalProperties": {}

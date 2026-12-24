@@ -307,7 +307,16 @@ export async function sessionCommand(cmd: string, rest: string[], v: SessionCliV
 async function deliver(mgr: SessionManager, s: SessionRecord, text: string, v: SessionCliValues) {
   if (s.mode === "terminal") {
     const t = (await liveTerms()).get(s.id);
-    if (!t?.alive) await startTerminal(mgr, s);
+    if (!t?.alive) {
+      if (mgr.adapter(s.cli).promptOnResume) {
+        // Stopped session: hand the text to the CLI as the prompt it resumes with. Pasting into a
+        // TUI that has only just been spawned loses the input when it is not ready to read yet.
+        await startTerminal(mgr, s, text);
+        if (!v.json) console.log(`Đã khởi động lại ${s.id} với nội dung này.`);
+        return;
+      }
+      await startTerminal(mgr, s);
+    }
     // Bracketed paste keeps multi-line feedback as one message in TUI CLIs.
     await request({ op: "write", id: s.id, data: `\x1b[200~${text}\x1b[201~` });
     await new Promise((r) => setTimeout(r, 150));

@@ -152,7 +152,13 @@ export const SmartConfig = z.looseObject({
     .optional(),
   cli_adapters: z.record(z.string(), CliAdapterConfig).optional(),
   worktree: z.looseObject({ setup: z.array(z.string()).optional() }).optional(),
-  session: z.looseObject({ on_done: z.enum(["ask", "pr", "merge"]).optional() }).optional(),
+  session: z
+    .looseObject({
+      on_done: z.enum(["ask", "pr", "merge"]).optional(),
+      /** §12: when `allow` is set, agent CLIs only get a base set of variables plus these names (`*` wildcard). */
+      env: z.looseObject({ allow: z.array(z.string()).optional() }).optional(),
+    })
+    .optional(),
 });
 
 export type AgentFrontmatter = z.infer<typeof AgentFrontmatter>;

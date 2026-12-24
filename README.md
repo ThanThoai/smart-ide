@@ -54,6 +54,13 @@ Agent `permissions` set to `deny` are passed to the CLI: Claude Code gets `--dis
 
 If `smart done --merge` hits a conflict, the merge is aborted and the main checkout is left as it was; the session keeps its worktree and branch so you can fix it, or finish with `--pr`.
 
+By default agent CLIs inherit the whole environment. To limit it, list the variables they may see in `.smart/config.yaml`; a base set (`PATH`, `HOME`, `LANG`, `LC_*`, `TERM`, `XDG_*`, `SMART_*`, …) is always passed:
+
+```yaml
+session:
+  env: { allow: ["ANTHROPIC_*", "OPENAI_API_KEY", "HTTPS_PROXY"] }
+```
+
 **The first time Claude Code opens in a worktree**, it asks whether you trust the folder (the default is "No, exit"). Choose "Yes" in the terminal. Smart IDE never answers this dialog for you.
 
 Override CLI paths with `SMART_CLI_CLAUDE_CODE=/path/to/claude`, `SMART_CLI_CODEX=…`. Data directory: `SMART_HOME` (default `~/.smart`).
@@ -72,7 +79,7 @@ smart eval agents --model haiku              # .smart/evals/agents/*.yaml
 smart eval --min-recall 0.9 --min-mrr 0.8    # CI gate for retrieval
 ```
 
-Agents never write docs or knowledge directly: they call `propose_doc_edit`, `propose_knowledge_edit` or `write_knowledge` (MCP), and you review the proposal in the Docs / Knowledge Sources areas or with `smart proposal`. CI: `.github/workflows/ci.yml`.
+Agents never write docs or knowledge directly: they call `propose_doc_edit`, `propose_knowledge_edit` or `write_knowledge` (MCP), and you review the proposal in the Docs / Knowledge Sources areas or with `smart proposal`. `propose_doc_edit` only accepts files matching `design_docs.types`, never anything under `.smart/` or `.git/`. `check_vulnerabilities` reads `package-lock.json`, `pnpm-lock.yaml` or `yarn.lock`. CI: `.github/workflows/ci.yml`.
 
 ## Editor (Code-OSS fork)
 
