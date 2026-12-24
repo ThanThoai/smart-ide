@@ -47,6 +47,15 @@ export function isDue(root: string, name: string, src: SourceCollection, now = D
   return every !== undefined && now - Date.parse(st.syncedAt) >= every;
 }
 
+/**
+ * Source URLs and refs come from `config.yaml`, which may belong to a repo the user just cloned.
+ * Refuse anything git would read as an option, and remote helpers such as `ext::` that run commands.
+ */
+export function assertSafeGitSource(url: string, ref?: string): void {
+  if (!url || url.startsWith("-") || /^[a-z0-9+.-]+::/i.test(url) || /[\x00-\x1f]/.test(url)) throw new Error(`URL bộ nguồn không hợp lệ: ${url}`);
+  if (ref !== undefined && !/^[\w][\w./@-]*$/.test(ref)) throw new Error(`ref bộ nguồn không hợp lệ: ${ref}`);
+}
+
 /** Shallow clone (or refresh) every repo of a git source. Network access: only the configured URLs. */
 export function syncGitSource(root: string, name: string, src: SourceCollection): SourceState {
   if (src.type !== "git") throw new Error(`Bộ nguồn "${name}" không phải loại git.`);
@@ -59,11 +68,12 @@ export function syncGitSource(root: string, name: string, src: SourceCollection)
   repos.forEach((r, i) => {
     const dir = join(base, String(i));
     const ref = r.ref ?? "HEAD";
+    assertSafeGitSource(r.url, r.ref);
     if (!existsSync(join(dir, ".git"))) {
       rmSync(dir, { recursive: true, force: true });
-      git(base, ["clone", "--quiet", "--depth", "1", ...(r.ref ? ["--branch", r.ref] : []), r.url, dir]);
+      git(base, ["clone", "--quiet", "--depth", "1", ...(r.ref ? ["--branch", r.ref] : []), "--", r.url, dir]);
     } else {
-      git(dir, ["remote", "set-url", "origin", r.url]);
+      git(dir, ["remote", "set-url", "origin", "--", r.url]);
       git(dir, ["fetch", "--quiet", "--depth", "1", "origin", ref]);
       git(dir, ["reset", "--quiet", "--hard", "FETCH_HEAD"]);
     }

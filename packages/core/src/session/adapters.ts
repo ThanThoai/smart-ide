@@ -19,6 +19,8 @@ export interface AdapterContext {
   smart: string[];
   /** Directory for generated per-session files. */
   runDir: string;
+  /** `session.env.allow` from config.yaml; undefined passes the whole environment through. */
+  envAllow?: string[];
 }
 
 export interface LaunchCommand {
@@ -41,6 +43,8 @@ export interface CliAdapter {
   prepare(ctx: AdapterContext): void;
   /** Whether the first terminal prompt should carry the auto-inject block (no prompt hook). */
   injectFirstPrompt: boolean;
+  /** Whether `terminal()` accepts a prompt when resuming, so a follow-up can start a stopped session. */
+  promptOnResume: boolean;
   terminal(ctx: AdapterContext, prompt?: string): LaunchCommand;
   headless(ctx: AdapterContext, prompt: string): LaunchCommand;
   parser(): (line: string) => SessionEvent[];
@@ -55,10 +59,22 @@ export function exe(adapter: { id: string; command: string }): string {
   return process.env[`SMART_CLI_${adapter.id.toUpperCase().replace(/-/g, "_")}`] ?? adapter.command;
 }
 
-/** Env for the CLI process. Drops markers that make Claude Code think it is nested. */
-export function cliEnv(session: SessionRecord): Record<string, string> {
+/** Variables every CLI needs to start at all; always passed, also under `session.env.allow`. */
+const BASE_ENV = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "LC_*", "TERM", "COLORTERM", "TMPDIR", "TZ", "XDG_*", "SMART_*"];
+
+const envMatcher = (patterns: string[]) => {
+  const res = patterns.map((p) => new RegExp(`^${p.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`));
+  return (name: string) => res.some((r) => r.test(name));
+};
+
+/**
+ * Env for the CLI process. Drops markers that make Claude Code think it is nested. With an
+ * allowlist (`session.env.allow`, §12) only the base variables and the listed names are passed.
+ */
+export function cliEnv(session: SessionRecord, allow?: string[]): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+  const keep = allow ? envMatcher([...BASE_ENV, ...allow]) : () => true;
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && keep(k)) env[k] = v;
   for (const k of ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT"]) delete env[k];
   env.SMART_SESSION = session.id;
   env.SMART_ROOT = session.root;
@@ -108,11 +124,15 @@ export function unenforcedDenies(cli: string, permissions: Record<string, string
 
 // ---------------------------------------------------------------- Claude Code
 
+/** Claude Code notification types (hook matcher: exact names separated by `|`) that block on the user. */
+export const BLOCKING_NOTIFICATIONS = "permission_prompt|elicitation_dialog|elicitation_url_dialog";
+
 export const claudeCode: CliAdapter = {
   id: "claude-code",
   command: "claude",
   enforces: ENFORCED_PERMISSIONS["claude-code"]!,
   injectFirstPrompt: false,
+  promptOnResume: true,
   capabilities: {
     terminal: true,
     headless: true,
@@ -138,7 +158,10 @@ export const claudeCode: CliAdapter = {
           hooks: {
             UserPromptSubmit: hook(["context", ...common, "--agent", s.agent]),
             Stop: hook(["notify", ...common, "--state", "idle"]),
-            Notification: hook(["notify", ...common, "--state", "blocked"]),
+            // Only notifications that mean "the agent is waiting on you". Without a matcher the hook
+            // also fires for idle_prompt, auth and completion notices, and would turn a session
+            // that is in review back into "waiting for you".
+            Notification: [{ matcher: BLOCKING_NOTIFICATIONS, ...hook(["notify", ...common, "--state", "blocked"])[0] }],
           },
         },
         null,
@@ -147,10 +170,10 @@ export const claudeCode: CliAdapter = {
     );
   },
   terminal(ctx, prompt) {
-    return { file: exe(this), args: claudeArgs(ctx, prompt, false), cwd: ctx.session.cwd, env: cliEnv(ctx.session) };
+    return { file: exe(this), args: claudeArgs(ctx, prompt, false), cwd: ctx.session.cwd, env: cliEnv(ctx.session, ctx.envAllow) };
   },
   headless(ctx, prompt) {
-    return { file: exe(this), args: claudeArgs(ctx, prompt, true), cwd: ctx.session.cwd, env: cliEnv(ctx.session) };
+    return { file: exe(this), args: claudeArgs(ctx, prompt, true), cwd: ctx.session.cwd, env: cliEnv(ctx.session, ctx.envAllow) };
   },
   parser: claudeStreamParser,
 };
@@ -232,6 +255,7 @@ export const codex: CliAdapter = {
   command: "codex",
   enforces: ENFORCED_PERMISSIONS.codex!,
   injectFirstPrompt: true,
+  promptOnResume: true,
   capabilities: {
     terminal: true,
     headless: true,
@@ -251,14 +275,14 @@ export const codex: CliAdapter = {
     const a = s.started && s.nativeId ? ["resume", s.nativeId] : [];
     a.push(...codexOptions(ctx));
     if (prompt) a.push("--", prompt);
-    return { file: exe(this), args: a, cwd: s.cwd, env: cliEnv(s) };
+    return { file: exe(this), args: a, cwd: s.cwd, env: cliEnv(s, ctx.envAllow) };
   },
   headless(ctx, prompt) {
     const s = ctx.session;
     const a = ["exec", "--json", ...codexOptions(ctx)];
     if (s.started && s.nativeId) a.push("resume", s.nativeId);
     a.push("--", prompt);
-    return { file: exe(this), args: a, cwd: s.cwd, env: cliEnv(s) };
+    return { file: exe(this), args: a, cwd: s.cwd, env: cliEnv(s, ctx.envAllow) };
   },
   parser: codexJsonParser,
 };

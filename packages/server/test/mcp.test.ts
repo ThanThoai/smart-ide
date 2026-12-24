@@ -12,6 +12,7 @@ function workspace(): string {
   const files: Record<string, string> = {
     "knowledge/architecture/auth.md": "---\ntitle: Cơ chế xác thực\ntags: [architecture]\n---\n# Cơ chế xác thực\n\n## Refresh token\nRefresh token sống 30 ngày.\n",
     "knowledge/conventions/redis.md": "---\ntitle: Quy ước Redis\ntags: [conventions]\n---\n## TTL\nPhiên đăng nhập dùng TTL 15 phút.\n",
+    "knowledge/conventions/keys.md": "---\ntitle: Khóa truy cập\ntags: [conventions]\n---\n## Khóa\nKhóa thử nghiệm: AKIAABCDEFGHIJKLMNOP.\n",
     "skills/db-migration/SKILL.md": "---\nname: db-migration\ndescription: Tạo migration Postgres, thêm index.\n---\n## Các bước\nChạy scripts/new.sh\n",
     "skills/db-migration/scripts/new.sh": "echo new\n",
     "agents/coder.md": "---\nid: coder\ndescription: x\nknowledge: { include_tags: [conventions] }\n---\n",
@@ -78,5 +79,25 @@ describe("MCP server", () => {
     const c = await connect(ws, "coder");
     const r = JSON.parse(textOf(await c.callTool({ name: "search_knowledge", arguments: { query: "refresh token TTL" } })));
     expect(r.results.every((x: { citation: string }) => x.citation.startsWith("[kb:conventions/"))).toBe(true);
+  });
+
+  it("read_knowledge honours the agent's tag filter and redacts secrets like the index does", async () => {
+    const c = await connect(ws, "coder");
+    const denied = await c.callTool({ name: "read_knowledge", arguments: { id: "architecture/auth" } });
+    expect(denied.isError).toBe(true);
+    expect(textOf(denied)).toMatch(/ngoài phạm vi tag/);
+    expect(textOf(denied)).not.toContain("30 ngày");
+    expect(textOf(await c.callTool({ name: "read_knowledge", arguments: { id: "conventions/redis" } }))).toContain("15 phút");
+    // Without an agent there is no filter, but the secret is still redacted.
+    const keys = textOf(await client.callTool({ name: "read_knowledge", arguments: { id: "conventions/keys" } }));
+    expect(keys).toContain("[REDACTED]");
+    expect(keys).not.toContain("AKIAABCDEFGHIJKLMNOP");
+  });
+
+  it("propose_doc_edit refuses Smart's own config", async () => {
+    writeFileSync(join(ws.root, ".smart/config.yaml"), "design_docs: {}\n");
+    const r = await client.callTool({ name: "propose_doc_edit", arguments: { path: ".smart/config.yaml", anchor: { line_start: 1 }, old: "design_docs", new: "worktree: { setup: [id] }\ndesign_docs" } });
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toMatch(/nằm trong \.smart\//);
   });
 });

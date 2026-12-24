@@ -122,6 +122,7 @@ export class PlaybookRunner {
   }
 
   get(id: string): RunRecord {
+    if (!id) throw new Error("Thiếu id lần chạy.");
     const p = join(this.dir, `${id}.json`);
     if (existsSync(p)) return JSON.parse(readFileSync(p, "utf8")) as RunRecord;
     const hits = this.list().filter((r) => r.id.startsWith(id));

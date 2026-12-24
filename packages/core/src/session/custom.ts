@@ -43,7 +43,7 @@ export function customAdapter(id: string, cfg: CliAdapterConfig): CliAdapter {
   const launch = (argv: string[], ctx: AdapterContext, prompt: string | undefined): LaunchCommand => {
     const p = fullPrompt(ctx, prompt);
     const [file, ...args] = expand(argv, ctx, p);
-    const env = cliEnv(ctx.session);
+    const env = cliEnv(ctx.session, ctx.envAllow);
     const override = process.env[`SMART_CLI_${id.toUpperCase().replace(/-/g, "_")}`];
     return { file: override ?? file!, args, cwd: ctx.session.cwd, env, ...(cfg.prompt_via === "stdin" && p ? { stdin: p } : {}) };
   };
@@ -52,6 +52,8 @@ export function customAdapter(id: string, cfg: CliAdapterConfig): CliAdapter {
     command: cfg.command[0]!,
     enforces: [],
     injectFirstPrompt: true,
+    // The `resume` command of a custom CLI takes no prompt token.
+    promptOnResume: false,
     capabilities: {
       terminal: true,
       headless: true,

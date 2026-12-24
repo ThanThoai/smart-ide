@@ -134,4 +134,35 @@ describe("smart CLI for M4/M5", () => {
     expect(sources.find((s: { name: string }) => s.name === "owasp")).toMatchObject({ type: "git", trust: "external", documents: 0 });
     expect(sources.find((s: { name: string }) => s.name === "vuln-db")).toMatchObject({ type: "mcp", enabled: false });
   }, 60000);
+
+  it("rejects malformed numbers, unknown flags and missing ids instead of guessing", async () => {
+    const root = exampleRepo();
+    const env = { ...process.env, ...GIT_ENV, SMART_HOME: mkdtempSync(join(tmpdir(), "smh3-")) };
+    const fail = async (...a: string[]) => {
+      try {
+        await run(process.execPath, [BIN, ...a, "--root", root, "--no-user"], { env });
+      } catch (e) {
+        return e as { code: number; stderr: string };
+      }
+      throw new Error(`expected a failure: smart ${a.join(" ")}`);
+    };
+    // `0,9` used to parse as NaN and switch the CI gate off.
+    expect(await fail("eval", "--min-recall", "0,9")).toMatchObject({ code: 2, stderr: expect.stringContaining('--min-recall: "0,9"') });
+    expect(await fail("eval", "--min-mrr", "80")).toMatchObject({ code: 2 });
+    expect(await fail("search", "-k", "abc", "redis")).toMatchObject({ code: 2, stderr: expect.stringContaining('-k: "abc"') });
+    expect(await fail("search", "-k", "0", "redis")).toMatchObject({ code: 2 });
+    const unknown = await fail("search", "--nope", "redis");
+    expect(unknown.code).toBe(2);
+    expect(unknown.stderr).not.toMatch(/\n\s+at /); // a message, not a stack trace
+    expect(await fail("doc", "ask", "docs/diagrams/login.mmd", "--agent", "architect", "--line", "x", "hỏi")).toMatchObject({ code: 1, stderr: expect.stringContaining("--line") });
+
+    // One run waiting for approval: an id-less approve must not pick it.
+    const started = JSON.parse((await run(process.execPath, [BIN, "playbook", "run", "feature-delivery", "--input", "ticket=T", "--json", "--root", root, "--no-user"], { env: { ...env, SMART_CLI_CLAUDE_CODE: join(repo, "packages/core/test/fixtures/fake-cli.mjs") } })).stdout.trim().split("\n").at(-1)!);
+    expect(started.state).toBe("awaiting_approval");
+    for (const sub of ["approve", "reject", "resume", "show"]) expect(await fail("playbook", sub)).toMatchObject({ code: 1, stderr: expect.stringContaining("Thiếu <run>") });
+    const still = JSON.parse((await run(process.execPath, [BIN, "playbook", "show", started.id, "--json", "--root", root, "--no-user"], { env })).stdout);
+    expect(still.state).toBe("awaiting_approval");
+    // Valid values still work.
+    expect((await run(process.execPath, [BIN, "eval", "--min-recall", "0.9", "--min-mrr", "0.8", "-k", "5", "--root", root, "--no-user"], { env })).stdout).toContain("recall@5");
+  }, 60000);
 });

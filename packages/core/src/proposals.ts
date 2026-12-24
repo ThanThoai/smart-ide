@@ -7,9 +7,11 @@
  *   `.smart/knowledge/<id>.md` file; the diff is computed for review
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { KnowledgeFrontmatter } from "@smart-ide/schemas";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import picomatch from "picomatch";
+import { KnowledgeFrontmatter, type DesignDocType } from "@smart-ide/schemas";
+import { DEFAULT_DOC_TYPES } from "./docs.js";
 import { parseFrontmatter } from "./frontmatter.js";
 import { redactSecrets } from "./secrets.js";
 
@@ -103,11 +105,36 @@ export function lineDiff(before: string, after: string): string {
   return out.join("\n");
 }
 
+export interface ProposalStoreOptions {
+  /** `design_docs.types` of the workspace config; read on every call so a config reload is picked up. */
+  docTypes?: () => Record<string, DesignDocType> | undefined;
+}
+
 export class ProposalStore {
   readonly dir: string;
 
-  constructor(readonly root: string) {
+  constructor(readonly root: string, private readonly opts: ProposalStoreOptions = {}) {
     this.dir = join(root, ".smart", "proposals");
+  }
+
+  /**
+   * A doc proposal may only target a design doc (§4.7): a file matching `design_docs.types`,
+   * never Smart's own config (`.smart/`, which can run commands) or git internals, and never
+   * through a symlink that leaves the workspace.
+   */
+  private docPath(p: string): string {
+    const abs = insideRoot(this.root, p);
+    const rel = relative(this.root, abs).split(sep).join("/");
+    if (rel.split("/").some((seg) => seg === ".smart" || seg === ".git")) throw new Error(`Không được đề xuất sửa ${rel}: nằm trong .smart/ hoặc .git/.`);
+    const types = this.opts.docTypes?.() ?? DEFAULT_DOC_TYPES;
+    if (!Object.values(types).some((t) => picomatch(t.match, { dot: true })(rel))) {
+      throw new Error(`${rel} không phải tài liệu thiết kế (không khớp design_docs.types); propose_doc_edit chỉ sửa tài liệu thiết kế.`);
+    }
+    if (existsSync(abs)) {
+      const out = relative(realpathSync(this.root), realpathSync(abs));
+      if (out.startsWith("..") || isAbsolute(out)) throw new Error(`Đường dẫn ngoài workspace: ${p}`);
+    }
+    return abs;
   }
 
   private save<T extends Proposal>(p: T): T {
@@ -132,6 +159,7 @@ export class ProposalStore {
   }
 
   get(id: string): Proposal {
+    if (!id) throw new Error("Thiếu id đề xuất.");
     const f = join(this.dir, `${id}.json`);
     if (existsSync(f)) return JSON.parse(readFileSync(f, "utf8")) as Proposal;
     const hits = this.list().filter((p) => p.id.startsWith(id));
@@ -140,7 +168,7 @@ export class ProposalStore {
   }
 
   proposeDocEdit(input: { path: string; anchor: DocAnchor; old: string; new: string; rationale?: string; session?: string; agent?: string }): DocProposal {
-    const abs = insideRoot(this.root, input.path);
+    const abs = this.docPath(input.path);
     if (!existsSync(abs)) throw new Error(`Không có file ${input.path}.`);
     const rel = relative(this.root, abs).split("\\").join("/");
     const text = readFileSync(abs, "utf8");
@@ -193,7 +221,8 @@ export class ProposalStore {
   accept(id: string): Proposal {
     const p = this.get(id);
     if (p.state !== "open") throw new Error(`Đề xuất ${p.id} đã ${p.state === "accepted" ? "được chấp nhận" : "bị bỏ"}.`);
-    const abs = insideRoot(this.root, p.path);
+    // Re-checked at accept time: the stored proposal file is not trusted more than the agent that wrote it.
+    const abs = p.kind === "doc" ? this.docPath(p.path) : insideRoot(this.root, p.path);
     if (p.kind === "doc") {
       writeFileSync(abs, applyDocEdit(readFileSync(abs, "utf8"), p));
     } else {

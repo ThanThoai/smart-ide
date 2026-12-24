@@ -1,5 +1,6 @@
-import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,13 @@ import {
   antigravity,
   antigravityStreamParser,
   applyDocEdit,
+  assertSafeGitSource,
+  BLOCKING_NOTIFICATIONS,
+  claudeCode,
+  cliEnv,
+  OSV_MAX_DETAILS,
+  readNpmPackages,
+  SessionStore,
   customAdapter,
   jsonBlock,
   listDesignDocs,
@@ -49,6 +57,7 @@ afterAll(() => {
   else process.env[k] = v;
 });
 
+const readdirNames = (d: string) => execFileSync("ls", ["-A", d], { encoding: "utf8" }).split("\n").filter(Boolean);
 const g = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, env: { ...process.env, ...GIT_ENV }, encoding: "utf8" });
 
 /** Copy of examples/ as a git repo. */
@@ -395,4 +404,162 @@ cases:
     expect(report.cases[1]!.checks.filter((c) => !c.pass).map((c) => c.name).sort()).toEqual(["citations", 'not_contains "ok:"']);
     expect(mgr.store.list().every((s) => s.state === "done")).toBe(true); // eval sessions cleaned up
   }, 30000);
+});
+
+describe("review priority 2: hardening", () => {
+  const CORE_DIST = fileURLToPath(new URL("../dist/index.js", import.meta.url));
+  const node = (script: string, ...args: string[]) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", script, CORE_DIST, ...args]);
+
+  it("git sources: option-like URLs, remote helpers and bad refs are refused before git runs", () => {
+    for (const url of ["--upload-pack=touch /tmp/x", "-oProxyCommand=x", "ext::sh -c id", "fd::3", ""]) expect(() => assertSafeGitSource(url)).toThrow(/URL bộ nguồn không hợp lệ/);
+    expect(() => assertSafeGitSource("https://example.invalid/r.git", "--upload-pack=x")).toThrow(/ref bộ nguồn không hợp lệ/);
+    for (const [url, ref] of [["https://github.com/OWASP/CheatSheetSeries", "v4.0"], ["git@github.com:o/r.git", "release/1.2"], ["file:///tmp/r", undefined], ["../team-kb", "main"]] as const) {
+      expect(() => assertSafeGitSource(url, ref)).not.toThrow();
+    }
+    const root = exampleRepo();
+    expect(() => syncGitSource(root, "evil", { type: "git", trust: "external", url: "ext::sh -c 'touch pwned'" })).toThrow(/URL bộ nguồn không hợp lệ/);
+    expect(existsSync(join(root, ".smart/.sources/evil/pwned"))).toBe(false);
+  });
+
+  it("doc proposals only target design docs: not .smart/, not other files, not through symlinks", () => {
+    const root = exampleRepo();
+    const reg = new Registry(root, { userDir: null }).load();
+    const store = new ProposalStore(root, { docTypes: () => reg.config.design_docs?.types });
+    const edit = (path: string) => store.proposeDocEdit({ path, anchor: { line_start: 1 }, old: "s", new: "S" });
+    expect(() => edit(".smart/config.yaml")).toThrow(/nằm trong \.smart\/ hoặc \.git\//);
+    expect(() => edit(".smart/agents/coder.md")).toThrow(/nằm trong \.smart\/ hoặc \.git\//);
+    expect(() => edit(".git/config")).toThrow(/nằm trong \.smart\/ hoặc \.git\//);
+    writeFileSync(join(root, "deploy.sh"), "set -e\n");
+    expect(() => edit("deploy.sh")).toThrow(/không phải tài liệu thiết kế/);
+    const outside = join(mkdtempSync(join(tmpdir(), "smart-out-")), "secret.md");
+    writeFileSync(outside, "secrets\n");
+    symlinkSync(outside, join(root, "docs/design/link.md"));
+    expect(() => edit("docs/design/link.md")).toThrow(/ngoài workspace/);
+    expect(readFileSync(outside, "utf8")).toBe("secrets\n");
+
+    // The check runs again on accept: a proposal file edited on disk cannot redirect the write.
+    const ok = store.proposeDocEdit({ path: "docs/diagrams/login.mmd", anchor: { line_start: 8 }, old: "EX 3600", new: "EX 900" });
+    const file = join(root, ".smart/proposals", `${ok.id}.json`);
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), path: ".smart/config.yaml", old: "sources", new: "worktree: { setup: [\"id\"] }\nsources" }));
+    const before = readFileSync(join(root, ".smart/config.yaml"), "utf8");
+    expect(() => store.accept(ok.id)).toThrow(/nằm trong \.smart\//);
+    expect(readFileSync(join(root, ".smart/config.yaml"), "utf8")).toBe(before);
+    expect(() => store.get("")).toThrow(/Thiếu id/);
+  });
+
+  it("session store: concurrent updates from several processes are all kept; outputs are not records", async () => {
+    const root = exampleRepo();
+    const store = new SessionStore(root);
+    const now = new Date().toISOString();
+    store.save({ id: "s-lock", title: "t", agent: "coder", cli: "claude-code", mode: "headless", isolation: "none", state: "running", root, cwd: root, createdAt: now, updatedAt: now });
+    const script = `const [core, root, key] = process.argv.slice(1); const { SessionStore } = await import(core);
+      const s = new SessionStore(root); for (let i = 0; i < 25; i++) s.update("s-lock", { [key + "_" + i]: i });`;
+    await Promise.all(Array.from({ length: 6 }, (_, n) => node(script, root, `p${n}`)));
+    const rec = store.get("s-lock") as unknown as Record<string, unknown>;
+    const missing = Array.from({ length: 6 }, (_, n) => Array.from({ length: 25 }, (_, i) => `p${n}_${i}`)).flat().filter((k) => !(k in rec));
+    expect(missing).toEqual([]);
+    expect(readdirNames(join(root, ".smart/.runs")).filter((f) => /\.(tmp|lock)$/.test(f))).toEqual([]);
+
+    store.setOutput("s-lock", "summary", "x");
+    expect(store.list().map((s) => s.id)).toEqual(["s-lock"]);
+    expect(store.outputs("s-lock")).toEqual({ summary: "x" });
+    expect(() => store.resolve("")).toThrow(/Thiếu id session/);
+  }, 30000);
+
+  it("index: several processes opening a fresh workspace at once all succeed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "smart-race-"));
+    mkdirSync(join(root, ".smart/knowledge"), { recursive: true });
+    for (let i = 0; i < 60; i++) writeFileSync(join(root, `.smart/knowledge/doc-${i}.md`), `---\ntitle: Doc ${i}\ntags: [t]\n---\n## Mục\nNội dung số ${i} về redis.\n`);
+    const script = `const [core, root] = process.argv.slice(1); const { SmartWorkspace } = await import(core);
+      const ws = SmartWorkspace.open(root, { userDir: null }); console.log(ws.store.counts().knowledge); ws.close();`;
+    const outs = await Promise.all(Array.from({ length: 6 }, () => node(script, root)));
+    expect(outs.map((o) => o.stdout.trim())).toEqual(Array(6).fill("60"));
+  }, 30000);
+
+  it("retrieval: filters are applied before the candidate cut-off; retrieval.k and rrf_k come from config", () => {
+    const root = mkdtempSync(join(tmpdir(), "smart-rank-"));
+    mkdirSync(join(root, ".smart/knowledge"), { recursive: true });
+    for (let i = 0; i < 150; i++) writeFileSync(join(root, `.smart/knowledge/noise-${i}.md`), `---\ntitle: Redis ${i}\ntags: [noise]\n---\n## Redis\nredis redis redis ttl redis.\n`);
+    writeFileSync(join(root, ".smart/knowledge/rare.md"), `---\ntitle: Ghi chú vận hành\ntags: [rare]\n---\n## Khác\n${"Một đoạn dài không liên quan. ".repeat(40)}Có nhắc redis một lần.\n`);
+    writeFileSync(join(root, ".smart/config.yaml"), "retrieval: { k: 2, rrf_k: 10 }\n");
+    const ws = SmartWorkspace.open(root, { userDir: null, dbPath: ":memory:" });
+    expect(ws.search("redis", { tags: ["rare"], k: 5 }).map((r) => r.doc_id)).toEqual(["knowledge:workspace/rare"]);
+    const dflt = ws.search("redis");
+    expect(dflt).toHaveLength(2); // retrieval.k
+    expect(dflt[0]!.score).toBeCloseTo(1 / 11, 1); // rrf_k: 10 → 1/(10+1), before boosts
+    expect(ws.search("redis", { k: 4 })).toHaveLength(4); // an explicit k still wins
+    ws.close();
+  });
+
+  it("claude-code: Notification hook is limited to blocking notification types", () => {
+    const root = exampleRepo();
+    const mgr = new SessionManager(root, { userDir: null, smart: SMART });
+    const s = mgr.create({ agent: "reviewer", prompt: "x", isolation: "none" });
+    const cmd = claudeCode.terminal(mgr.context(s), "x");
+    const settings = JSON.parse(readFileSync(cmd.args[cmd.args.indexOf("--settings") + 1]!, "utf8"));
+    expect(BLOCKING_NOTIFICATIONS).toBe("permission_prompt|elicitation_dialog|elicitation_url_dialog");
+    expect(settings.hooks.Notification).toHaveLength(1);
+    expect(settings.hooks.Notification[0].matcher).toBe(BLOCKING_NOTIFICATIONS);
+    expect(settings.hooks.Notification[0].hooks[0].command).toContain("--state blocked");
+    expect(settings.hooks.Stop[0].matcher).toBeUndefined();
+  });
+
+  it("session.env.allow limits what agent CLIs inherit; without it the environment passes through", () => {
+    const root = exampleRepo();
+    Object.assign(process.env, { SMART_T_SECRET: "s3cret", SMART_T_KEEP_TOKEN: "k", OTHER_T_TOKEN: "o", LC_T: "vi" });
+    try {
+      let mgr = new SessionManager(root, { userDir: null, smart: SMART });
+      let s = mgr.create({ agent: "reviewer", prompt: "x", isolation: "none" });
+      expect(claudeCode.terminal(mgr.context(s), "x").env).toMatchObject({ OTHER_T_TOKEN: "o", SMART_SESSION: s.id });
+
+      writeFileSync(join(root, ".smart/config.yaml"), readFileSync(join(root, ".smart/config.yaml"), "utf8") + "  env: { allow: [\"OTHER_T_*\"] }\n");
+      mgr = new SessionManager(root, { userDir: null, smart: SMART });
+      s = mgr.create({ agent: "reviewer", prompt: "x", isolation: "none" });
+      for (const env of [claudeCode.terminal(mgr.context(s), "x").env, claudeCode.headless(mgr.context(s), "x").env]) {
+        expect(env).toMatchObject({ OTHER_T_TOKEN: "o", LC_T: "vi", PATH: process.env.PATH, SMART_SESSION: s.id, SMART_ROOT: root });
+        expect(Object.keys(env).filter((k) => !/^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_.*|TERM|COLORTERM|TMPDIR|TZ|XDG_.*|SMART_.*|OTHER_T_.*)$/.test(k))).toEqual([]);
+      }
+      expect(cliEnv(s, []).OTHER_T_TOKEN).toBeUndefined();
+      expect(cliEnv(s, ["OTHER.T_TOKEN"]).OTHER_T_TOKEN).toBeUndefined(); // names are literal apart from `*`
+    } finally {
+      for (const k of ["SMART_T_SECRET", "SMART_T_KEEP_TOKEN", "OTHER_T_TOKEN", "LC_T"]) delete process.env[k];
+    }
+  });
+
+  it("check_vulnerabilities: pnpm and yarn lockfiles, batches of 1000, partial entries flagged", async () => {
+    const dir = () => mkdtempSync(join(tmpdir(), "smart-lock-"));
+    const names = (d: string) => readNpmPackages(d).map((p) => `${p.name}@${p.version}`).sort();
+    const pnpm = dir();
+    writeFileSync(join(pnpm, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\npackages:\n  '@scope/a@1.2.3':\n    resolution: {integrity: x}\n  b@2.0.0:\n    resolution: {integrity: x}\n  /c@3.1.0(react@18.0.0):\n    resolution: {integrity: x}\n  /d/4.0.0_peer@1:\n    resolution: {integrity: x}\n  e@file:../e:\n    resolution: {directory: ../e}\n");
+    expect(names(pnpm)).toEqual(["@scope/a@1.2.3", "b@2.0.0", "c@3.1.0", "d@4.0.0"]);
+    const yarn1 = dir();
+    writeFileSync(join(yarn1, "yarn.lock"), '# yarn lockfile v1\n\n"@scope/a@^1.0.0", "@scope/a@^1.2.0":\n  version "1.2.3"\n  resolved "https://r/a.tgz"\n\nb@~2.0.0:\n  version "2.0.1"\n  dependencies:\n    c "^3.0.0"\n');
+    expect(names(yarn1)).toEqual(["@scope/a@1.2.3", "b@2.0.1"]);
+    const berry = dir();
+    writeFileSync(join(berry, "yarn.lock"), '__metadata:\n  version: 8\n\n"@scope/a@npm:^1.0.0":\n  version: 1.2.3\n  resolution: "@scope/a@npm:1.2.3"\n\n"b@npm:~2.0.0":\n  version: 2.0.1\n');
+    expect(names(berry)).toEqual(["@scope/a@1.2.3", "b@2.0.1"]);
+    expect(readNpmPackages(dir())).toEqual([]);
+
+    const pkgs = Array.from({ length: 2300 }, (_, i) => ({ name: `p${i}`, version: "1.0.0", ecosystem: "npm" }));
+    const batches: number[] = [];
+    let details = 0;
+    const fetcher = async (url: string, init?: { body?: string }) => {
+      if (url.endsWith("/v1/querybatch")) {
+        const q = JSON.parse(init!.body!).queries as { package: { name: string } }[];
+        batches.push(q.length);
+        // p0…p59 are each affected by their own advisory.
+        return { ok: true, status: 200, json: async () => ({ results: q.map((x) => (Number(x.package.name.slice(1)) < 60 ? { vulns: [{ id: `GHSA-${x.package.name}` }] } : {})) }) };
+      }
+      details++;
+      return { ok: true, status: 200, json: async () => ({ summary: "s", aliases: [], affected: [] }) };
+    };
+    const vulns = await checkVulnerabilities(pkgs, fetcher);
+    expect(batches).toEqual([1000, 1000, 300]);
+    expect(vulns).toHaveLength(60);
+    expect(vulns.at(-1)).toMatchObject({ package: "p59", id: "GHSA-p59" }); // results stay aligned across batches
+    expect(details).toBe(OSV_MAX_DETAILS);
+    expect(vulns.filter((v) => v.partial)).toHaveLength(60 - OSV_MAX_DETAILS);
+    expect(vulns[0]).toMatchObject({ summary: "s" });
+    expect(vulns[0]!.partial).toBeUndefined();
+  });
 });

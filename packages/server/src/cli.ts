@@ -72,7 +72,29 @@ Tùy chọn chung:
   --no-user      bỏ qua phạm vi người dùng ~/.smart
 `;
 
+/** Parse a numeric flag; a typo such as `0,9` must be an error, never a silently disabled check. */
+function numFlag(name: string, raw: string | undefined, o: { int?: boolean; min?: number; max?: number } = {}): number | undefined {
+  if (raw === undefined) return undefined;
+  const n = raw.trim() === "" ? NaN : Number(raw);
+  if (!Number.isFinite(n) || (o.int && !Number.isInteger(n)) || (o.min !== undefined && n < o.min) || (o.max !== undefined && n > o.max)) {
+    throw new Error(`Giá trị không hợp lệ cho ${name}: "${raw}".`);
+  }
+  return n;
+}
+
 export async function main(argv: string[]): Promise<number> {
+  let parsed;
+  try {
+    parsed = parseCli(argv);
+  } catch (e) {
+    process.stderr.write(`${(e as Error).message}\n`);
+    return 2;
+  }
+  const { values, positionals, k, minRecall, minMrr } = parsed;
+  return run(values, positionals, k, minRecall, minMrr);
+}
+
+function parseCli(argv: string[]) {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -114,6 +136,18 @@ export async function main(argv: string[]): Promise<number> {
       "min-mrr": { type: "string" },
     },
   });
+  return {
+    values,
+    positionals,
+    k: numFlag("-k", values.k, { int: true, min: 1 }),
+    minRecall: numFlag("--min-recall", values["min-recall"], { min: 0, max: 1 }),
+    minMrr: numFlag("--min-mrr", values["min-mrr"], { min: 0, max: 1 }),
+  };
+}
+
+type Cli = ReturnType<typeof parseCli>;
+
+async function run(values: Cli["values"], positionals: string[], k: number | undefined, minRecall: number | undefined, minMrr: number | undefined): Promise<number> {
   let [cmd, ...rest] = positionals;
   if (cmd === "kb" && rest[0] === "search") [cmd, ...rest] = rest;
   if (!cmd || values.help || cmd === "help") {
@@ -194,7 +228,6 @@ export async function main(argv: string[]): Promise<number> {
     }
   }
   const ws = SmartWorkspace.open(root, { userDir: values["no-user"] ? null : undefined });
-  const k = values.k ? Number(values.k) : undefined;
 
   try {
     switch (cmd) {
@@ -216,7 +249,7 @@ export async function main(argv: string[]): Promise<number> {
         const base = values.agent ? ws.agentFilter(values.agent, "search") : {};
         const results = ws.search(query, {
           ...base,
-          k: k ?? 6,
+          k,
           types: values.type as ResourceType[] | undefined,
           tags: values.tag ?? base.tags,
           activeFiles: values.file,
@@ -261,8 +294,6 @@ export async function main(argv: string[]): Promise<number> {
           console.log(`\nrecall@${report.k}: ${report.recall_at_k}   MRR: ${report.mrr}   (${report.cases.length} truy vấn)`);
         }
         // CI gate (§11): fail when retrieval quality drops below the thresholds.
-        const minRecall = values["min-recall"] ? Number(values["min-recall"]) : undefined;
-        const minMrr = values["min-mrr"] ? Number(values["min-mrr"]) : undefined;
         if ((minRecall !== undefined && report.recall_at_k < minRecall) || (minMrr !== undefined && report.mrr < minMrr)) {
           process.stderr.write(`Chất lượng truy xuất dưới ngưỡng (recall@${report.k} ≥ ${minRecall ?? "-"}, MRR ≥ ${minMrr ?? "-"}).\n`);
           return 1;
